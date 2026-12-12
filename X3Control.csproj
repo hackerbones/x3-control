@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Bump this to ship an update: the release workflow publishes a new GitHub release when it changes. -->
+    <Version>3.0.0</Version>
+
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>X3Control</AssemblyName>
+    <RootNamespace>X3Control</RootNamespace>
+    <ApplicationIcon>build\icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>X3 Control</Product>
+    <Description>Control center for the T-WOLF X3 gaming mouse</Description>
+    <Company>hackerbones</Company>
+    <Copyright>MIT License</Copyright>
+    <Nullable>disable</Nullable>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateResourceUsePreserializedResources>false</GenerateResourceUsePreserializedResources>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+
+  <!-- On Windows the reference assemblies come from NuGet. Elsewhere pass -p:RefAsm=<folder with the v4.8 reference DLLs>. -->
+  <ItemGroup Condition="'$(RefAsm)' == ''">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(RefAsm)' != ''">
+    <FrameworkPathOverride>$(RefAsm)</FrameworkPathOverride>
+  </PropertyGroup>
+
+</Project>

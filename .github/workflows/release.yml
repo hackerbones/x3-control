@@ -1,0 +1,66 @@
+name: Build and release
+
+# Every push to main builds the app. When the <Version> in X3Control.csproj is new,
+# a GitHub release is published, and installed copies of X3 Control update themselves from it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = ([xml](Get-Content X3Control.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          "version=$v" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { "exists=true" >> $env:GITHUB_OUTPUT } else { "exists=false" >> $env:GITHUB_OUTPUT }
+          exit 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build
+        shell: pwsh
+        run: dotnet build X3Control.csproj -c Release -o out
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item out/X3Control.exe dist/X3Control.exe
+          $hash = (Get-FileHash dist/X3Control.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  X3Control.exe" | Set-Content -NoNewline -Encoding ascii dist/X3Control.exe.sha256
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: X3Control-${{ steps.ver.outputs.version }}
+          path: dist/
+
+      - name: Publish release
+        if: steps.ver.outputs.exists == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $notes = "See CHANGELOG.md"
+          $lines = Get-Content CHANGELOG.md
+          $start = ($lines | Select-String -Pattern "^## $([regex]::Escape($v))" | Select-Object -First 1).LineNumber
+          if ($start) {
+            $rest = $lines[$start..($lines.Count - 1)]
+            $end = ($rest | Select-String -Pattern '^## ' | Select-Object -First 1).LineNumber
+            if ($end) { $rest = $rest[0..($end - 2)] }
+            $notes = ($rest -join "`n").Trim()
+          }
+          $notes | Set-Content -Encoding utf8 notes.md
+          gh release create "v$v" dist/X3Control.exe dist/X3Control.exe.sha256 --title "X3 Control $v" --notes-file notes.md --repo $env:GITHUB_REPOSITORY
