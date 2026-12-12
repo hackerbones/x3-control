@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.1
+
+- If GitHub can't be reached, the update check retries after 30 minutes instead of 6 hours, and the log shows why.
+
 ## 3.0.0
 
 - Rebuilt from scratch: a neater, compact window and a ~100 KB app.

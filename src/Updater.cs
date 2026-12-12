@@ -65,7 +65,12 @@ namespace X3Control
                 Log.W("Update " + res.Latest + " downloaded and verified");
             }
             catch (UnauthorizedAccessException) { res.Error = "X3 Control can't write to its folder, so it can't update itself. Move it to a folder like D:\\x3control."; }
-            catch (WebException ex) { res.Error = "Couldn't reach GitHub (" + ex.Status + ")."; }
+            catch (WebException ex)
+            {
+                var hr = ex.Response as HttpWebResponse;
+                res.Error = "Couldn't reach GitHub (" + (hr != null ? "HTTP " + (int)hr.StatusCode : ex.Status.ToString()) + "). It'll try again later.";
+                Log.W("Update check: " + res.Error);
+            }
             catch (Exception ex) { res.Error = "Update check failed: " + ex.Message; Log.W("Update check: " + ex); }
             return res;
         }

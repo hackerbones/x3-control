@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <!-- Bump this to ship an update: the release workflow publishes a new GitHub release when it changes. -->
-    <Version>3.0.0</Version>
+    <Version>3.0.1</Version>
 
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>

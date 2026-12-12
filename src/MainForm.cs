@@ -428,7 +428,7 @@ namespace X3Control
                 Post(() =>
                 {
                     checking = false;
-                    if (r.Error != null) { if (manual) SetStatus(lblUpdStatus, r.Error, T.Warn); return; }
+                    if (r.Error != null) { if (manual) SetStatus(lblUpdStatus, r.Error, T.Warn); else updTimer.Interval = 30 * 60 * 1000; return; }
                     if (r.Downloaded)
                     {
                         SetStatus(lblUpdStatus, "Version " + r.Latest.ToString(3) + " is ready.", T.Ok);
