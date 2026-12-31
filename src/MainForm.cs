@@ -45,8 +45,10 @@ namespace X3Control
     class MainForm : Form
     {
         static readonly string[] FxDefault = { "Wave", "Neon", "Color cycle", "YoYo", "Single flash", "Breathing", "Off", "Effect 8" };
-        static readonly string[] BtnNames = { "Middle", "Back", "Forward" };
-        static readonly string[] BtnSubs = { "Wheel click", "Rear side button", "Front side button" };
+        // Indexed like Remap (0 middle, 1 back, 2 forward, 3 left, 4 right); shown in Order.
+        static readonly string[] BtnNames = { "Middle", "Back", "Forward", "Left", "Right" };
+        static readonly string[] BtnSubs = { "Wheel click", "Rear side button", "Front side button", "Main left button", "Main right button" };
+        static readonly int[] Order = { 3, 4, 0, 1, 2 };
         static readonly Color[] Palette =
         {
             Color.FromArgb(255, 0, 0), Color.FromArgb(255, 90, 0), Color.FromArgb(255, 200, 0), Color.FromArgb(0, 255, 0), Color.FromArgb(0, 255, 200),
@@ -99,12 +101,19 @@ namespace X3Control
         // buttons page
         readonly Label2 hdrProfile = new Label2("Profile", T.D(13f, 2), T.Ink);
         readonly Seg segProfile = new Seg { Items = Remap.ProfileNames };
-        readonly Row[] btnRow = new Row[3];
-        readonly Label2[] btnName = new Label2[3], btnSub = new Label2[3];
-        readonly DarkCombo[] actBox = new DarkCombo[3];
-        readonly KeyBox[] keyBox = new KeyBox[3];
+        readonly Row[] btnRow = new Row[Remap.Count];
+        readonly Label2[] btnName = new Label2[Remap.Count], btnSub = new Label2[Remap.Count];
+        readonly DarkCombo[] actBox = new DarkCombo[Remap.Count];
+        readonly KeyBox[] keyBox = new KeyBox[Remap.Count];
+        // After left or right is remapped, it's undone unless confirmed in time.
+        readonly Row confirmRow = new Row();
+        readonly Label2 lblConfirm = new Label2("", T.F(9.5f), T.Ink);
+        readonly FlatButton btnKeep = new FlatButton { Text = "Keep it", Primary = true }, btnRevert = new FlatButton { Text = "Undo" };
+        readonly System.Windows.Forms.Timer confirmTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        int pendingBtn = -1, pendingLeft;
+        Mapping pendingPrev;
         readonly Label2 lblTip = new Label2("For Fortnite, binding the side buttons in Fortnite's own keybinds is the most reliable.", T.F(9f), T.Mute);
-        readonly Label2 lblBtnBig = new Label2("", T.D(24f, 2), T.Ink), lblBtnSub = new Label2("Remaps work while X3 Control runs in the tray. Left, right and DPI keep their jobs.", T.F(9.5f), T.Mute);
+        readonly Label2 lblBtnBig = new Label2("", T.D(24f, 2), T.Ink), lblBtnSub = new Label2("Remaps work while X3 Control runs in the tray. The DPI button keeps its job.", T.F(9.5f), T.Mute);
 
         // settings page
         readonly Label2 hdrGeneral = new Label2("General", T.D(13f, 2), T.Ink), hdrUpdates = new Label2("Updates", T.D(13f, 2), T.Ink), hdrAbout = new Label2("About", T.D(13f, 2), T.Ink);
@@ -148,7 +157,7 @@ namespace X3Control
                 pages[i] = new Panel { BackColor = T.Bg, Visible = false };
                 pages[i].Resize += delegate { LayoutPage(n); };
                 Controls.Add(pages[i]);
-                if (i < 3) { arts[i] = new MouseArt { Highlight = i == 2 ? 3 : -1 }; pages[i].Controls.Add(arts[i]); }
+                if (i < 3) { arts[i] = new MouseArt { Highlight = i == 2 ? 9 : -1 }; pages[i].Controls.Add(arts[i]); }
             }
             BuildMousePage();
             BuildLightPage();
@@ -549,15 +558,16 @@ namespace X3Control
         void BuildButtonsPage()
         {
             Panel p = pages[2];
-            p.Controls.AddRange(new Control[] { lblBtnBig, lblBtnSub, hdrProfile, segProfile, lblTip });
+            p.Controls.AddRange(new Control[] { lblBtnBig, lblBtnSub, hdrProfile, segProfile, lblTip, confirmRow });
             lblBtnBig.TextAlign = lblBtnSub.TextAlign = ContentAlignment.MiddleCenter;
-            segProfile.Picked += i => { Remap.SetProfile(i); LoadButtons(); RefreshTray(); };
-            for (int b = 0; b < 3; b++)
+            lblTip.Text = "Over X3 Control's own window, left and right click always work normally, so you can change them back. For Fortnite, binding the side buttons in Fortnite's keybinds is the most reliable.";
+            segProfile.Picked += i => { CancelConfirm(true); Remap.SetProfile(i); LoadButtons(); RefreshTray(); };
+            for (int b = 0; b < Remap.Count; b++)
             {
                 int n = b;
                 btnRow[b] = new Row();
-                btnName[b] = new Label2(BtnNames[b], T.D(14f, 2), T.Ink);
-                btnSub[b] = new Label2(BtnSubs[b], T.F(9f), T.Mute);
+                btnName[b] = new Label2(BtnNames[b], T.D(13f, 2), T.Ink);
+                btnSub[b] = new Label2(BtnSubs[b], T.F(8.5f), T.Mute);
                 actBox[b] = new DarkCombo();
                 actBox[b].Items.AddRange(Remap.Actions);
                 actBox[b].SelectedIndexChanged += delegate { if (!loading) SaveButton(n); };
@@ -567,11 +577,46 @@ namespace X3Control
                 foreach (Control c in new Control[] { btnRow[b], btnName[b], btnSub[b], actBox[b], keyBox[b] })
                 {
                     c.MouseEnter += delegate { arts[2].Highlight = n; arts[2].Invalidate(); };
-                    c.MouseLeave += delegate { arts[2].Highlight = 3; arts[2].Invalidate(); };
+                    c.MouseLeave += delegate { arts[2].Highlight = 9; arts[2].Invalidate(); };
                 }
                 p.Controls.Add(btnRow[b]);
             }
+            confirmRow.Controls.AddRange(new Control[] { lblConfirm, btnKeep, btnRevert });
+            confirmRow.Visible = false;
+            btnKeep.Click += delegate { CancelConfirm(false); };
+            btnRevert.Click += delegate { CancelConfirm(true); };
+            confirmTimer.Tick += delegate
+            {
+                if (--pendingLeft <= 0) CancelConfirm(true);
+                else lblConfirm.Text = ConfirmText();
+            };
             LoadButtons();
+        }
+
+        string ConfirmText()
+        {
+            return BtnNames[pendingBtn] + " click now does \"" + ((ActionDef)actBox[pendingBtn].SelectedItem).Label + "\". Keep it? Undoing in " + pendingLeft + " s.";
+        }
+
+        void StartConfirm(int b, Mapping prev)
+        {
+            if (pendingBtn >= 0 && pendingBtn != b) CancelConfirm(false);
+            if (pendingBtn != b) pendingPrev = prev;
+            pendingBtn = b; pendingLeft = 15;
+            lblConfirm.Text = ConfirmText();
+            confirmRow.Visible = true; lblTip.Visible = false;
+            confirmTimer.Stop(); confirmTimer.Start();
+        }
+
+        void CancelConfirm(bool revert)
+        {
+            if (pendingBtn < 0) return;
+            confirmTimer.Stop();
+            int b = pendingBtn;
+            pendingBtn = -1;
+            if (revert && pendingPrev != null) { Remap.Set(b, pendingPrev); LoadButtons(); }
+            pendingPrev = null;
+            confirmRow.Visible = false; lblTip.Visible = true;
         }
 
         void LayoutButtons(Panel p)
@@ -582,24 +627,32 @@ namespace X3Control
             lblBtnSub.Height = T.S(44);
             Place(hdrProfile, rx, y, T.S(200), T.S(36));
             Place(segProfile, rx, y + T.S(46), R, T.S(40));
-            int rowH = Clamp((h - T.S(200)) / 3, T.S(92), T.S(120)), ry = y + T.S(110);
-            int half = R / 2;
-            for (int b = 0; b < 3; b++)
+            int ry = y + T.S(104), tipH = T.S(56);
+            int rowH = Clamp((y + h - ry - tipH) / Order.Length, T.S(56), T.S(96));
+            int nameW = Clamp(R * 30 / 100, T.S(120), T.S(220)), gap = T.S(10);
+            int restW = R - nameW, comboW = restW * 52 / 100;
+            for (int k = 0; k < Order.Length; k++)
             {
-                Place(btnRow[b], rx, ry + b * rowH, R, rowH);
-                Place(btnName[b], 0, T.S(18), half - T.S(10), T.S(28));
-                Place(btnSub[b], 0, T.S(46), half - T.S(10), T.S(22));
-                Place(actBox[b], half, T.S(18), R - half, T.S(30));
-                Place(keyBox[b], half, T.S(56), R - half, T.S(34));
+                int b = Order[k];
+                Place(btnRow[b], rx, ry + k * rowH, R, rowH);
+                Place(btnName[b], 0, rowH / 2 - T.S(23), nameW, T.S(26));
+                Place(btnSub[b], 0, rowH / 2 + T.S(3), nameW, T.S(20));
+                Place(actBox[b], nameW, (rowH - T.S(30)) / 2, comboW - gap, T.S(30));
+                Place(keyBox[b], nameW + comboW, (rowH - T.S(34)) / 2, restW - comboW, T.S(34));
             }
-            Place(lblTip, rx, ry + 3 * rowH + T.S(8), R, T.S(40));
+            int ty = ry + Order.Length * rowH + T.S(6);
+            Place(lblTip, rx, ty, R, tipH);
+            Place(confirmRow, rx, ty, R, tipH);
+            Place(lblConfirm, 0, 0, R - T.S(210), tipH);
+            Place(btnRevert, R - T.S(200), (tipH - T.S(34)) / 2, T.S(84), T.S(34));
+            Place(btnKeep, R - T.S(108), (tipH - T.S(34)) / 2, T.S(108), T.S(34));
         }
 
         void LoadButtons()
         {
             loading = true;
             segProfile.Selected = Remap.Active;
-            for (int b = 0; b < 3; b++)
+            for (int b = 0; b < Remap.Count; b++)
             {
                 Mapping m = Remap.Get(b);
                 actBox[b].SelectedItem = Remap.Actions.FirstOrDefault(a => a.Id == m.Action) ?? Remap.Actions[0];
@@ -614,10 +667,16 @@ namespace X3Control
         void SaveButton(int b)
         {
             var a = (ActionDef)actBox[b].SelectedItem;
+            Mapping prev = Remap.Get(b);
             var m = new Mapping { Action = a.Id, Key = a.Id == "key" ? keyBox[b].Value : Keys.None };
             Remap.Set(b, m);
             keyBox[b].Visible = a.Id == "key";
             if (a.Id == "key" && m.Key == Keys.None) keyBox[b].Focus();
+            if (b == Remap.Left || b == Remap.Right)
+            {
+                if (m.IsDefault) { if (pendingBtn == b) CancelConfirm(false); }
+                else StartConfirm(b, prev);
+            }
         }
 
         // ------------------------------------------------------------ settings page

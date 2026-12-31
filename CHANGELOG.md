@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.3.0
+
+- The mouse drawing now looks like the real T-WOLF X3: silver perforated shell, slotted main buttons, centre wheel channel, side buttons, and the LEDs glowing through the holes in the active DPI stage's colour.
+- Left and right click can now be remapped like the side buttons.
+- Safety: over X3 Control's own window, left and right always click normally, and a left/right remap is undone after 15 seconds unless you click "Keep it".
+- Pointing at a row on the Buttons page lights that button up on the drawing.
+
 ## 3.2.0
 
 - New look: graphite and warm white, Bahnschrift numbers, hairlines instead of boxes, and a drawing of the X3 that lights up in the colour of your active DPI stage.

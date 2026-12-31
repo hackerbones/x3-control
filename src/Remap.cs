@@ -24,7 +24,9 @@ namespace X3Control
     // thread, and only while the active profile has a remap, so clicks never wait on the UI.
     static class Remap
     {
-        public static readonly string[] Buttons = { "Middle (wheel click)", "Back (rear side)", "Forward (front side)" };
+        // Internal order: 0 middle, 1 back, 2 forward (as saved by 3.0), then 3 left, 4 right.
+        public const int Count = 5, Left = 3, Right = 4;
+        public static readonly string[] Buttons = { "Middle (wheel click)", "Back (rear side)", "Forward (front side)", "Left click", "Right click" };
         public static readonly string[] ProfileNames = { "Default", "Gaming", "Work" };
 
         public static readonly ActionDef[] Actions =
@@ -50,7 +52,8 @@ namespace X3Control
 
         public static int Active { get; private set; }
         static readonly Mapping[][] profiles = new Mapping[3][];
-        static volatile Mapping[] current = new Mapping[3];
+        static volatile Mapping[] current = new Mapping[Count];
+        static readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
 
         static Thread hookThread;
         static uint hookThreadId;
@@ -62,8 +65,8 @@ namespace X3Control
         {
             for (int p = 0; p < 3; p++)
             {
-                profiles[p] = new Mapping[3];
-                for (int b = 0; b < 3; b++)
+                profiles[p] = new Mapping[Count];
+                for (int b = 0; b < Count; b++)
                 {
                     var m = new Mapping { Action = Settings.Get("p" + p + ".b" + b + ".a", "default") };
                     int k = Settings.Get("p" + p + ".b" + b + ".k", 0);
@@ -139,6 +142,8 @@ namespace X3Control
                     int msg = wParam.ToInt32(), btn = -1;
                     bool down = false;
                     if (msg == Native.WM_MBUTTONDOWN || msg == Native.WM_MBUTTONUP) { btn = 0; down = msg == Native.WM_MBUTTONDOWN; }
+                    else if (msg == Native.WM_LBUTTONDOWN || msg == Native.WM_LBUTTONUP) { btn = Left; down = msg == Native.WM_LBUTTONDOWN; }
+                    else if (msg == Native.WM_RBUTTONDOWN || msg == Native.WM_RBUTTONUP) { btn = Right; down = msg == Native.WM_RBUTTONDOWN; }
                     else if (msg == Native.WM_XBUTTONDOWN || msg == Native.WM_XBUTTONUP)
                     {
                         int x = (int)(info.mouseData >> 16);
@@ -148,7 +153,9 @@ namespace X3Control
                     if (btn >= 0)
                     {
                         Mapping m = current[btn];
-                        if (m != null && !m.IsDefault)
+                        // Left and right always work normally over X3 Control's own windows,
+                        // so a remap can always be undone.
+                        if (m != null && !m.IsDefault && (btn < Left || !OverOwnWindow(info.x, info.y)))
                         {
                             try { Perform(m, down); } catch { }
                             return new IntPtr(1);
@@ -157,6 +164,13 @@ namespace X3Control
                 }
             }
             return Native.CallNextHookEx(hook, code, wParam, lParam);
+        }
+
+        static bool OverOwnWindow(int x, int y)
+        {
+            uint pid;
+            IntPtr h = Native.WindowFromPoint(new Native.POINT { x = x, y = y });
+            return h != IntPtr.Zero && Native.GetWindowThreadProcessId(h, out pid) != 0 && pid == ownPid;
         }
 
         static void Perform(Mapping m, bool down)

@@ -427,57 +427,172 @@ namespace X3Control
         }
     }
 
-    // Top-down drawing of the X3. Its light shows the colour of the active DPI stage.
+    // Top-down drawing of the T-WOLF X3 as it really looks: a silver perforated shell, two slots in
+    // each main button, a centre channel with the wheel, two side buttons on the left, and the LEDs
+    // glowing through the holes in the colour of the active DPI stage.
+    // Drawn in a 100 x 160 box. Highlight: -1 none, 0 wheel, 1 back, 2 forward, 3 left, 4 right, 9 all.
     class MouseArt : Base
     {
         public Color Led = T.Dim;
         public bool LedOn = true;
-        public int Highlight = -1;   // -1 none, 0 wheel, 1 back, 2 forward, 3 all three
+        public int Highlight = -1;
+
+        float s, ox, oy;
+        PointF P(float x, float y) { return new PointF(ox + x * s, oy + y * s); }
+        RectangleF R(float x, float y, float w, float h) { return new RectangleF(ox + x * s, oy + y * s, w * s, h * s); }
+        GraphicsPath Pill(float x, float y, float w, float h) { return T.Round(R(x, y, w, h), Math.Min(w, h) * s / 2); }
+        GraphicsPath Circle(float cx, float cy, float r) { var p = new GraphicsPath(); p.AddEllipse(R(cx - r, cy - r, 2 * r, 2 * r)); return p; }
+
+        GraphicsPath Body()
+        {
+            var b = new GraphicsPath();
+            b.AddBezier(P(50, 0), P(70, 0), P(91, 6), P(93, 30));
+            b.AddBezier(P(93, 30), P(95, 58), P(98, 84), P(98, 110));
+            b.AddBezier(P(98, 110), P(98, 140), P(82, 159), P(58, 159.5f));
+            b.AddBezier(P(58, 159.5f), P(55, 159.5f), P(54, 153), P(50, 153));
+            b.AddBezier(P(50, 153), P(46, 153), P(45, 159.5f), P(42, 159.5f));
+            b.AddBezier(P(42, 159.5f), P(18, 159), P(2, 140), P(2, 110));
+            b.AddBezier(P(2, 110), P(2, 84), P(5, 58), P(7, 30));
+            b.AddBezier(P(7, 30), P(9, 6), P(30, 0), P(50, 0));
+            b.CloseFigure();
+            return b;
+        }
+
+        // Everything you can see the inside through.
+        GraphicsPath Holes(bool slotsOnly)
+        {
+            var h = new GraphicsPath();
+            Action<GraphicsPath> add = x => h.AddPath(x, false);
+            add(Pill(8, 28, 21, 6.5f)); add(Pill(8, 37, 21, 8)); add(Pill(71, 28, 21, 6.5f)); add(Pill(71, 37, 21, 8));
+            if (slotsOnly) return h;
+            add(Circle(50, 70, 11));
+            add(Pill(12, 60, 19, 46)); add(Pill(69, 60, 19, 46));
+            add(Pill(38.5f, 86, 23, 48));
+            add(Pill(14, 112, 21, 34)); add(Pill(65, 112, 21, 34));
+            add(Circle(29, 150, 4.5f)); add(Circle(71, 150, 4.5f));
+            return h;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; T.Smooth(g);
-            float s = Math.Min(Width / 112f, Height / 180f);
+            s = Math.Min(Width / 112f, Height / 172f);
             if (s <= 0) return;
-            float ox = (Width - 112 * s) / 2f + 6 * s, oy = (Height - 180 * s) / 2f + 5 * s;
-            Func<float, float, PointF> P = (x, y) => new PointF(ox + x * s, oy + y * s);
+            ox = (Width - 100 * s) / 2f; oy = (Height - 164 * s) / 2f;
 
-            using (var b = new SolidBrush(Color.FromArgb(70, 0, 0, 0))) g.FillEllipse(b, ox + 8 * s, oy + 160 * s, 84 * s, 12 * s);
+            using (var b = new SolidBrush(Color.FromArgb(80, 0, 0, 0))) g.FillEllipse(b, R(6, 150, 88, 14));
 
-            var body = new GraphicsPath();
-            body.AddBezier(P(50, 2), P(76, 2), P(92, 22), P(94, 62));
-            body.AddBezier(P(94, 62), P(97, 110), P(94, 140), P(84, 156));
-            body.AddBezier(P(84, 156), P(74, 170), P(26, 170), P(16, 156));
-            body.AddBezier(P(16, 156), P(6, 140), P(3, 110), P(6, 62));
-            body.AddBezier(P(6, 62), P(8, 22), P(24, 2), P(50, 2));
-            body.CloseFigure();
-            using (var b = new LinearGradientBrush(new RectangleF(ox, oy, 100 * s, 170 * s), Color.FromArgb(42, 44, 49), Color.FromArgb(24, 25, 28), 90f)) g.FillPath(b, body);
-            using (var pen = new Pen(T.Line, Math.Max(1f, 1.2f * s))) g.DrawPath(pen, body);
+            // side buttons (dark, on the left edge)
+            SideButton(g, R(-1.5f, 62, 5, 14), Highlight == 2 || Highlight == 9);
+            SideButton(g, R(-1.5f, 80, 5, 14), Highlight == 1 || Highlight == 9);
 
-            var led = new GraphicsPath();
-            led.AddBezier(P(24, 146), P(36, 157), P(64, 157), P(76, 146));
-            if (LedOn)
+            using (GraphicsPath body = Body())
+            using (GraphicsPath holes = Holes(false))
             {
-                int[] widths = { 16, 10, 6 }; int[] alpha = { 18, 34, 70 };
-                for (int i = 0; i < 3; i++) using (var pen = new Pen(Color.FromArgb(alpha[i], Led), widths[i] * s) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawPath(pen, led);
-            }
-            using (var pen = new Pen(LedOn ? Led : T.Raised, 2.6f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawPath(pen, led);
+                // silver shell, lit from the top left
+                using (var br = new LinearGradientBrush(R(0, 0, 100, 160), Color.FromArgb(202, 204, 207), Color.FromArgb(120, 123, 128), 65f))
+                {
+                    var blend = new ColorBlend
+                    {
+                        Colors = new[] { Color.FromArgb(214, 216, 219), Color.FromArgb(176, 179, 183), Color.FromArgb(146, 149, 154), Color.FromArgb(118, 121, 126) },
+                        Positions = new[] { 0f, 0.35f, 0.7f, 1f }
+                    };
+                    br.InterpolationColors = blend;
+                    g.FillPath(br, body);
+                }
 
-            using (var pen = new Pen(Color.FromArgb(12, 13, 15), 1.6f * s))
-            {
-                g.DrawLine(pen, P(50, 3), P(50, 63));
-                g.DrawBezier(pen, P(7, 66), P(30, 58), P(70, 58), P(93, 66));
-            }
+                // the inside, seen through the holes
+                using (var dark = new SolidBrush(Color.FromArgb(14, 15, 17))) g.FillPath(dark, holes);
+                if (LedOn)
+                {
+                    Region old = g.Clip;
+                    g.SetClip(holes, CombineMode.Intersect);
+                    Glow(g, 50, 118, 46, 235);
+                    Glow(g, 50, 36, 52, 150);
+                    using (var pen = new Pen(Color.FromArgb(255, Lighter(Led)), 1.2f * s))
+                        for (int i = 0; i < 4; i++) g.DrawLine(pen, P(43.5f + i * 4.3f, 112), P(43.5f + i * 4.3f, 121));
+                    g.Clip = old;
+                }
+                using (var pen = new Pen(Color.FromArgb(90, 0, 0, 0), 1.4f * s)) g.DrawPath(pen, holes);
+                using (var pen = new Pen(Color.FromArgb(70, 255, 255, 255), 0.6f * s)) g.DrawPath(pen, holes);
 
-            Part(g, new RectangleF(ox + 45 * s, oy + 16 * s, 10 * s, 24 * s), 5 * s, Highlight == 0 || Highlight == 3);
-            using (var pen = new Pen(Color.FromArgb(70, 0, 0, 0), 1f * s))
-                for (int k = 0; k < 4; k++) g.DrawLine(pen, ox + 46.5f * s, oy + (21 + 5 * k) * s, ox + 53.5f * s, oy + (21 + 5 * k) * s);
-            T.Fill(g, new RectangleF(ox + 46 * s, oy + 45 * s, 8 * s, 9 * s), 2.5f * s, T.Raised, T.Line);
-            Part(g, new RectangleF(ox + 1 * s, oy + 72 * s, 6 * s, 17 * s), 3 * s, Highlight == 2 || Highlight == 3);
-            Part(g, new RectangleF(ox + 1 * s, oy + 92 * s, 6 * s, 17 * s), 3 * s, Highlight == 1 || Highlight == 3);
+                // main buttons: seams, centre channel, wheel
+                using (var seam = new Pen(Color.FromArgb(60, 62, 66), 0.9f * s))
+                {
+                    g.DrawBezier(seam, P(4, 54), P(14, 56), P(30, 54), P(36.5f, 50));
+                    g.DrawBezier(seam, P(63.5f, 50), P(70, 54), P(86, 56), P(96, 54));
+                    g.DrawLine(seam, P(36.5f, 1.5f), P(36.5f, 50));
+                    g.DrawLine(seam, P(63.5f, 1.5f), P(63.5f, 50));
+                }
+                using (GraphicsPath strip = T.Round(R(38, 3, 24, 50), 11 * s))
+                {
+                    using (var br = new LinearGradientBrush(R(38, 3, 24, 50), Color.FromArgb(170, 173, 177), Color.FromArgb(130, 133, 138), 90f)) g.FillPath(br, strip);
+                    using (var pen = new Pen(Color.FromArgb(70, 72, 76), 0.8f * s)) g.DrawPath(pen, strip);
+                }
+                using (GraphicsPath wheel = T.Round(R(42.5f, 8, 15, 19), 3.5f * s))
+                {
+                    using (var br = new SolidBrush(Color.FromArgb(24, 25, 27))) g.FillPath(br, wheel);
+                    using (var pen = new Pen(Color.FromArgb(62, 64, 68), 0.8f * s))
+                    {
+                        for (int k = 0; k < 5; k++) { float yy = 10.5f + k * 3.4f; g.DrawLine(pen, P(45f, yy + 2.2f), P(50f, yy)); g.DrawLine(pen, P(50f, yy), P(55f, yy + 2.2f)); }
+                    }
+                    if (Highlight == 0 || Highlight == 9) Ring(g, wheel);
+                }
+
+                // "X3" on the right button
+                var st = g.Save();
+                g.TranslateTransform(ox + 87 * s, oy + 8 * s);
+                g.RotateTransform(90);
+                using (var f = new Font(T.D(9f, 2).FontFamily, 8.5f * s, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var br = new SolidBrush(Color.FromArgb(64, 66, 70))) g.DrawString("X3", f, br, 0, 0);
+                g.Restore(st);
+
+                if (Highlight == 3 || Highlight == 4)
+                {
+                    Region old = g.Clip;
+                    g.SetClip(body, CombineMode.Intersect);
+                    var area = new GraphicsPath();
+                    if (Highlight == 3) { area.AddLine(P(0, 0), P(36.5f, 0)); area.AddLine(P(36.5f, 50), P(30, 54)); area.AddBezier(P(30, 54), P(22, 56), P(10, 56), P(0, 54)); }
+                    else { area.AddLine(P(63.5f, 0), P(100, 0)); area.AddLine(P(100, 54), P(90, 56)); area.AddBezier(P(90, 56), P(80, 56), P(70, 54), P(63.5f, 50)); }
+                    area.CloseFigure();
+                    using (var br = new SolidBrush(Color.FromArgb(70, HiColor))) g.FillPath(br, area);
+                    using (var pen = new Pen(HiColor, 1.8f * s)) g.DrawPath(pen, area);
+                    g.Clip = old;
+                }
+
+                using (var pen = new Pen(Color.FromArgb(96, 99, 104), Math.Max(1f, 0.8f * s))) g.DrawPath(pen, body);
+            }
         }
 
-        static void Part(Graphics g, RectangleF r, float rad, bool on) { T.Fill(g, r, rad, on ? T.Ink : T.Raised, on ? T.Ink : T.Line); }
+        void Glow(Graphics g, float cx, float cy, float r, int alpha)
+        {
+            using (var path = new GraphicsPath())
+            {
+                path.AddEllipse(R(cx - r, cy - r * 1.2f, 2 * r, 2.4f * r));
+                using (var br = new PathGradientBrush(path) { CenterColor = Color.FromArgb(alpha, Led), SurroundColors = new[] { Color.FromArgb(0, Led) } })
+                    g.FillPath(br, path);
+            }
+        }
+
+        // Highlights use the LED colour (white when the LED is off or dark).
+        Color HiColor { get { return LedOn && Led.R + Led.G + Led.B > 150 ? Led : Color.White; } }
+
+        static Color Lighter(Color c) { return Color.FromArgb(Math.Min(255, c.R + 120), Math.Min(255, c.G + 120), Math.Min(255, c.B + 120)); }
+
+        void SideButton(Graphics g, RectangleF r, bool on)
+        {
+            using (var p = T.Round(r, 2 * s))
+            {
+                using (var b = new SolidBrush(on ? HiColor : Color.FromArgb(58, 60, 64))) g.FillPath(b, p);
+                if (on) Ring(g, p);
+            }
+        }
+
+        void Ring(Graphics g, GraphicsPath p)
+        {
+            using (var pen = new Pen(Color.FromArgb(80, HiColor), 4f * s)) g.DrawPath(pen, p);
+            using (var pen = new Pen(HiColor, 1.4f * s)) g.DrawPath(pen, p);
+        }
     }
 
     // Battery icon with the level; Compact draws it on one line for the top bar.
