@@ -24,6 +24,7 @@ namespace X3Control
         volatile bool stop;
         Yjx yjx;
         string lastLog, lastBatteryRaw;
+        bool batteryLogged;
         int batteryMisses;
 
         // -1 = not known (yet, or this mouse doesn't report it in this mode)
@@ -69,7 +70,7 @@ namespace X3Control
                             yjx = y; Cable = y.Cable; Firmware = y.Firmware; Note = null; misses = 0;
                             Log.W("Connected (" + y.Format + "): " + y.Dev.Info + " firmware '" + y.Firmware + "'");
                             nextPoll = nextBattery = DateTime.MinValue;
-                            batteryMisses = 0; lastBatteryRaw = null;
+                            batteryMisses = 0; lastBatteryRaw = null; batteryLogged = false;
                             Fire(ConnectionChanged, true);
                         }
                         else if (note != Note) { Note = note; Fire(ConnectionChanged, false); }
@@ -96,12 +97,13 @@ namespace X3Control
                     }
                     if (yjx != null && DateTime.UtcNow >= nextBattery)
                     {
-                        string raw;
-                        int[] b = yjx.Battery(out raw);
+                        bool logIt = !batteryLogged;
+                        int[] b = yjx.Battery(logIt ? (Action<string>)(t => Log.W(t)) : null);
+                        if (logIt) batteryLogged = true;
                         if (b == null) batteryMisses++; else batteryMisses = 0;
-                        nextBattery = DateTime.UtcNow.AddSeconds(b != null ? 30 : batteryMisses < 4 ? 8 : 60);
-                        if (raw != lastBatteryRaw && (b == null || lastBatteryRaw == null)) Log.W("Battery reply: " + raw);
-                        lastBatteryRaw = raw;
+                        nextBattery = DateTime.UtcNow.AddSeconds(b != null ? 30 : batteryMisses < 3 ? 10 : 120);
+                        if (b != null && b[0] == 0) b = null; // receiver: mouse off or out of range
+                        if (b != null && lastBatteryRaw == null) { lastBatteryRaw = yjx.BatteryMethod; Log.W("Battery " + b[0] + "% via " + yjx.BatteryMethod); }
                         int pct = b == null ? -1 : b[0];
                         bool chg = b != null && b[1] == 1;
                         if (pct != BatteryPercent || chg != Charging)

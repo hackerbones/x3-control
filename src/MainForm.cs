@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
@@ -432,7 +433,7 @@ namespace X3Control
 
             var about = Add(p, new Card { Title = "About" }, 24, 430, 548, 100);
             Add(about, lblAbout, 18, 38, 340, 50);
-            Add(about, new FlatButton { Text = "Open log folder" }, 390, 46, 140, 32).Click += delegate { Open(Paths.Data); };
+            Add(about, new FlatButton { Text = "Open log folder" }, 390, 46, 140, 32).Click += delegate { Open(Path.GetDirectoryName(Log.FilePath)); };
         }
 
         static void Open(string target) { try { Process.Start(target); } catch { } }

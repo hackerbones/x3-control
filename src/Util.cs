@@ -15,7 +15,23 @@ namespace X3Control
     static class Log
     {
         static readonly object gate = new object();
-        public static string FilePath { get { return Path.Combine(Paths.Data, "X3Control.log"); } }
+        static string path;
+        // Next to the exe when that folder is writable (easy to find), otherwise in %APPDATA%\X3Control.
+        public static string FilePath
+        {
+            get
+            {
+                if (path != null) return path;
+                try
+                {
+                    string dir = Path.GetDirectoryName(Paths.Exe), probe = Path.Combine(dir, ".x3write");
+                    File.WriteAllText(probe, ""); File.Delete(probe);
+                    path = Path.Combine(dir, "X3Control.log");
+                }
+                catch { path = Path.Combine(Paths.Data, "X3Control.log"); }
+                return path;
+            }
+        }
 
         public static void W(string s)
         {

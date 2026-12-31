@@ -97,7 +97,12 @@ namespace X3Control
             {
                 if (found != null) { y.Dispose(); continue; }
                 string err;
-                if (y.ReadConfig(out err) != null) { y.ReadVersion(); found = y; continue; }
+                if (y.ReadConfig(out err) != null)
+                {
+                    y.ReadVersion();
+                    y.siblings = mine.Where(m => m.Vid == y.Dev.Info.Vid && m.Path != y.Dev.Info.Path && m.IsVendor).ToList();
+                    found = y; continue;
+                }
                 if (log != null) log("Tried " + y.Format + " on " + y.Dev.Info + ": " + err);
                 y.Dispose();
             }
@@ -193,17 +198,94 @@ namespace X3Control
             return c;
         }
 
-        // Returns {percent, charging} or null. raw gets the reply bytes (for the log).
-        public int[] Battery(out string raw)
+        // ---- battery
+        // Mice on this chip answer the battery question in different ways, and not always on the
+        // settings channel. Every known request is tried on every vendor channel of the mouse,
+        // and the first one that answers is remembered. Sources: ajazz-aj139-macos PROTOCOL.md and
+        // Wireless-Device-Battery-Monitor (drivers/ajazz_aj139.rs, openmouse ksnake).
+        List<HidInfo> siblings = new List<HidInfo>();
+        readonly Dictionary<string, HidDevice> extra = new Dictionary<string, HidDevice>();
+        int battWay = -1; string battPath;
+        public string BatteryMethod = "";
+
+        class Way { public string Name; public int Len; public byte[] Req; public Func<byte[], int[]> Parse; }
+
+        static byte[] Report(int len, params byte[] head) { var r = new byte[len]; Array.Copy(head, r, Math.Min(head.Length, len)); return r; }
+
+        // Reply layouts below include the report ID byte Windows puts first (0 when unnumbered).
+        static readonly Way[] Ways =
         {
-            string err;
-            byte[] r = F0 ? Xfer(BodyF0(new byte[] { 0x30, T_READ, 0x0B, 0x2E, 1, 1, 1 }, null), 800, out err)
-                          : Xfer(Frame55(0x30, T_READ, new byte[] { 0x2E, 1, 1, 0, 0, 0 }), 800, out err);
-            raw = r == null ? "no reply (" + err + ")" : Hid.Hex(r, 16);
-            if (r == null) return null;
-            int p = r[7 + Off], ch = r[8 + Off];
-            if (p < 1 || p > 100) return null;
-            return new[] { p, ch == 1 ? 1 : 0 };
+            new Way { Name = "55 30 short", Len = 65, Req = Report(65, 0x00, 0x55, 0x30, 0xA5, 0x2E, 0x2E),
+                Parse = r => r.Length >= 11 && r[1] == 0xAA && r[2] == 0x30 && r[9] <= 100 ? new[] { (int)r[9], r[10] != 0 ? 1 : 0 } : null },
+            new Way { Name = "55 30 long", Len = 65, Req = Report(65, 0x00, 0x55, 0x30, 0xA5, 0x30, 0x2E, 0x01, 0x01),
+                Parse = r => r.Length >= 11 && r[1] == 0xAA && r[2] == 0x30 && r[9] <= 100 ? new[] { (int)r[9], r[10] != 0 ? 1 : 0 } : null },
+            new Way { Name = "F0 30", Len = 64, Req = Report(64, 0xF0, 0x30, 0xA5, 0x0B, 0x2E, 0x01, 0x01, 0x01),
+                Parse = r => r.Length >= 10 && r[1] == 0x30 && r[2] == 0xA5 && r[8] <= 100 && r[9] <= 1 ? new[] { (int)r[8], r[9] } : null },
+        };
+
+        HidDevice Channel(HidInfo info)
+        {
+            if (info.Path == Dev.Info.Path) return Dev.Open() ? Dev : null;
+            HidDevice d;
+            if (!extra.TryGetValue(info.Path, out d)) { d = new HidDevice(info); extra[info.Path] = d; }
+            return d.Open() ? d : null;
+        }
+
+        int[] TryWay(Way w, HidInfo info, int timeoutMs, out string raw)
+        {
+            raw = null;
+            HidDevice d = Channel(info);
+            if (d == null || info.OutLen != w.Len || info.InLen < w.Len - 1) return null;
+            byte[] req = (byte[])w.Req.Clone();
+            if (w.Len == 64 && !info.OutIds.Contains(0xF0) && info.OutIds.Count > 0) req[0] = info.OutIds[0];
+            d.Flush();
+            if (!d.Write(req, 500)) { raw = "write failed"; return null; }
+            DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (true)
+            {
+                int left = (int)(end - DateTime.UtcNow).TotalMilliseconds;
+                if (left <= 0) break;
+                byte[] r = d.Read(left);
+                if (r == null) break;
+                if (raw == null) raw = Hid.Hex(r, 14);
+                int[] v = w.Parse(r);
+                if (v != null) { raw = Hid.Hex(r, 14); return v; }
+            }
+            if (raw == null) raw = "no reply";
+            return null;
+        }
+
+        // Returns {percent, charging}, {0, x} when the receiver says the mouse is off or asleep, or null.
+        // log gets what each request got back (only while no request has worked yet).
+        public int[] Battery(Action<string> log)
+        {
+            string raw;
+            if (battWay >= 0)
+            {
+                HidInfo info = battPath == Dev.Info.Path ? Dev.Info : siblings.FirstOrDefault(x => x.Path == battPath);
+                if (info != null)
+                {
+                    int[] v = TryWay(Ways[battWay], info, 700, out raw);
+                    if (v != null) return v;
+                }
+                battWay = -1;
+            }
+            var channels = new List<HidInfo> { Dev.Info };
+            channels.AddRange(siblings);
+            foreach (HidInfo info in channels)
+                for (int i = 0; i < Ways.Length; i++)
+                {
+                    if (info.OutLen != Ways[i].Len) continue;
+                    int[] v = TryWay(Ways[i], info, 400, out raw);
+                    if (log != null) log("Battery try " + Ways[i].Name + " on " + info.UsagePage.ToString("X4") + ":" + info.Usage.ToString("X4") + " " + info.InLen + "/" + info.OutLen + ": " + (v != null ? "OK " : "") + raw);
+                    if (v != null)
+                    {
+                        battWay = i; battPath = info.Path;
+                        BatteryMethod = Ways[i].Name + " on " + info.UsagePage.ToString("X4") + ":" + info.Usage.ToString("X4");
+                        return v;
+                    }
+                }
+            return null;
         }
 
         // Read-modify-write of the settings block, then read back to confirm.
@@ -285,6 +367,11 @@ namespace X3Control
                 ? null : "The mouse didn't keep the colour - its firmware probably picks colours itself.");
         }
 
-        public void Dispose() { Dev.Dispose(); }
+        public void Dispose()
+        {
+            Dev.Dispose();
+            foreach (HidDevice d in extra.Values) d.Dispose();
+            extra.Clear();
+        }
     }
 }

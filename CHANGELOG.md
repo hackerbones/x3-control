@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.1
+
+- Battery: tries every battery request known for this chip, on every channel of the mouse, and remembers the one that answers. 3.1.0 only tried one.
+- The log is now kept next to X3Control.exe (when that folder is writable), so it's easy to find.
+
 ## 3.1.0
 
 - Battery: shows the mouse's battery level with a battery icon at the top of the Mouse page and in the sidebar.
