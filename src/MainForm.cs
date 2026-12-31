@@ -121,7 +121,7 @@ namespace X3Control
         readonly Toggle tStartup = new Toggle { Text = "Start with Windows", Hint = "Starts quietly in the tray so your remaps work straight away." };
         readonly Toggle tTray = new Toggle { Text = "Keep running in the tray when I close the window", Hint = "Minimize always sends it to the taskbar." };
         readonly Toggle tLowBatt = new Toggle { Text = "Warn me when the battery is low", Hint = "Shows a notification at 15% and again at 5%." };
-        readonly Toggle tAuto = new Toggle { Text = "Install updates automatically", Hint = "Checks GitHub every few hours. Updates install when the window is closed." };
+        readonly Toggle tAuto = new Toggle { Text = "Install updates automatically", Hint = "Checks GitHub every hour, then installs and restarts by itself." };
         readonly Row[] setRow = new Row[6];
         readonly Label2 lblUpdStatus = new Label2("", T.F(9.5f), T.Mute), lblAbout = new Label2("", T.F(9.5f), T.Mute);
         readonly FlatButton btnNotes = new FlatButton { Text = "Release notes" }, btnCheck = new FlatButton { Text = "Check now" }, btnLog = new FlatButton { Text = "Open log folder" };
@@ -137,9 +137,13 @@ namespace X3Control
         FormWindowState preFullState;
         Rectangle preFullBounds;
 
-        public MainForm(bool hidden)
+        bool startFull;
+
+        public MainForm(bool hidden, bool full = false, int startPage = -1, bool minimized = false)
         {
             startHidden = hidden;
+            startFull = full && !hidden;
+            if (startPage >= 0 && startPage <= 3) Settings.SetQuiet("page", startPage);
             using (var g = CreateGraphics()) T.Scale = g.DpiX / 96f;
             AutoScaleMode = AutoScaleMode.None;
             Text = "X3 Control";
@@ -150,6 +154,7 @@ namespace X3Control
             ClientSize = new Size(Math.Max(T.S(900), Settings.Get("win.w", T.S(1000))), Math.Max(T.S(600), Settings.Get("win.h", T.S(640))));
             StartPosition = FormStartPosition.CenterScreen;
             if (Settings.Get("win.max", false)) WindowState = FormWindowState.Maximized;
+            if (minimized && !hidden) { WindowState = FormWindowState.Minimized; startFull = false; }
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             DoubleBuffered = true;
 
@@ -184,7 +189,8 @@ namespace X3Control
             };
 
             updTimer.Interval = 8000;
-            updTimer.Tick += delegate { updTimer.Interval = 6 * 3600 * 1000; CheckUpdate(false); };
+            updTimer.Tick += delegate { updTimer.Interval = 3600 * 1000; CheckUpdate(false); };
+            restartTimer.Tick += delegate { RestartTick(); };
             updTimer.Start();
         }
 
@@ -194,6 +200,12 @@ namespace X3Control
         {
             if (startHidden && !IsHandleCreated) { CreateHandle(); value = false; }
             base.SetVisibleCore(value);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (startFull && !full) { startFull = false; ToggleFull(); }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -788,6 +800,7 @@ namespace X3Control
                         SetStatus(lblUpdStatus, "Version " + r.Latest.ToString(3) + " is ready.", T.Good);
                         if (!Visible && !manual) { ApplyUpdate(true); return; }
                         ShowUpdateButton("Restart to update");
+                        if (manual || tAuto.Checked) StartAutoRestart();
                     }
                     else if (r.Latest != null && r.Latest > Updater.Current)
                     {
@@ -822,10 +835,47 @@ namespace X3Control
             });
         }
 
-        void ApplyUpdate(bool hidden)
+        // ---- restart by itself once an update is downloaded
+        readonly System.Windows.Forms.Timer restartTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        int restartLeft;
+
+        void StartAutoRestart() { restartLeft = 5; restartTimer.Start(); RestartTick(); }
+
+        // Don't pull the window away while you're in the middle of something.
+        bool Busy
         {
+            // includes: you're using another app (a game) while this window is open behind it
+            get { return dirty || pendingBtn >= 0 || ActiveControl is KeyBox || ActiveForm != this || MouseButtons != MouseButtons.None; }
+        }
+
+        void RestartTick()
+        {
+            if (Updater.Ready == null) { restartTimer.Stop(); return; }
+            if (!Visible) { restartTimer.Stop(); ApplyUpdate(true); return; }
+            if (WindowState == FormWindowState.Minimized) { restartTimer.Stop(); ApplyUpdate(false, true); return; }
+            if (Busy)
+            {
+                restartLeft = Math.Max(restartLeft, 3);
+                SetUpdateText(dirty ? "Update waits for Save" : ActiveForm != this ? "Restarts when you're back" : "Update ready");
+                return;
+            }
+            if (restartLeft <= 0) { restartTimer.Stop(); ApplyUpdate(false); return; }
+            SetUpdateText("Restarting in " + restartLeft + " s");
+            restartLeft--;
+        }
+
+        void SetUpdateText(string t)
+        {
+            if (btnUpd.Text == t) return;
+            btnUpd.Text = btnCheck.Text = t;
+            btnUpd.Invalidate(); btnCheck.Invalidate();
+        }
+
+        void ApplyUpdate(bool hidden, bool minimized = false)
+        {
+            restartTimer.Stop();
             Remap.StopHook();
-            if (Updater.Apply(hidden)) { reallyExit = true; BeginInvoke(new Action(Close)); }
+            if (Updater.Apply(hidden, (full ? "--full " : "") + (minimized ? "--minimized " : "") + "--page=" + page)) { reallyExit = true; BeginInvoke(new Action(Close)); }
             else { ShowUpdateButton("Update failed"); Remap.Load(); }
         }
 

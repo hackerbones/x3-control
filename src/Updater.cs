@@ -76,7 +76,7 @@ namespace X3Control
         }
 
         // Swap the exe and start the new version. Returns false if it couldn't.
-        public static bool Apply(bool hidden)
+        public static bool Apply(bool hidden, string extraArgs = "")
         {
             if (Ready == null || !File.Exists(NewPath)) return false;
             string exe = Paths.Exe, old = exe + ".old";
@@ -85,7 +85,7 @@ namespace X3Control
                 if (File.Exists(old)) File.Delete(old);
                 File.Move(exe, old);
                 File.Move(NewPath, exe);
-                Process.Start(new ProcessStartInfo(exe, "--updated" + (hidden ? " --hidden" : "")) { UseShellExecute = false });
+                Process.Start(new ProcessStartInfo(exe, "--updated" + (hidden ? " --hidden" : "") + (extraArgs.Length > 0 ? " " + extraArgs : "")) { UseShellExecute = false });
                 Log.W("Updated to " + Ready + ", restarting");
                 return true;
             }

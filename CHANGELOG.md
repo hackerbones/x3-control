@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.0
+
+- Updates install and restart by themselves: once an update downloads, the button counts down "Restarting in 5 s" and the app comes back on the same page, in full screen if it was.
+- It waits while you're busy: unsaved DPI changes, picking a key, the left/right "Keep it" check, or while you're using another app (like a game) with the window open behind it. Minimized, it restarts minimized; in the tray, it restarts in the tray.
+- Checks for updates every hour instead of every 6 hours.
+
 ## 3.5.0
 
 - The app takes the colour of your mouse's light: selected options, sliders, switches, the tab underline and buttons all use the active DPI stage's colour, and change when you switch stage.

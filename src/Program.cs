@@ -11,6 +11,9 @@ namespace X3Control
         static void Main(string[] args)
         {
             bool hidden = args.Contains("--hidden");
+            bool startFull = args.Contains("--full"), startMin = args.Contains("--minimized");
+            int startPage = -1;
+            foreach (string a in args) if (a.StartsWith("--page=")) int.TryParse(a.Substring(7), out startPage);
             bool updated = args.Contains("--updated");
             if (updated) Thread.Sleep(600); // let the old process finish exiting
 
@@ -32,7 +35,7 @@ namespace X3Control
                 Startup.Repair();
                 Remap.Load();
 
-                var form = new MainForm(hidden);
+                var form = new MainForm(hidden, startFull, startPage, startMin);
                 var waiter = new Thread(() =>
                 {
                     while (true)
