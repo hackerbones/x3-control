@@ -100,7 +100,7 @@ namespace X3Control
 
             mouse.ConnectionChanged += c => Post(OnConnection);
             mouse.ConfigChanged += c => Post(() => OnConfig(c));
-            mouse.BatteryChanged += (p, ch) => Post(() => { battery = p; charging = ch; UpdateStatus(); });
+            mouse.BatteryChanged += (p, ch) => Post(() => { battery = p; charging = ch; UpdateStatus(); CheckLowBattery(); });
             OnConnection();
 
             updTimer.Interval = 8000;
@@ -108,7 +108,24 @@ namespace X3Control
             updTimer.Start();
         }
 
-        int battery = -1; bool charging;
+        int battery = -1; bool charging, warnedLow, warnedCritical;
+        readonly BatteryView batt = new BatteryView(), battSide = new BatteryView();
+        readonly Toggle tLowBatt = new Toggle { Text = "Warn me when the battery is low", Hint = "Shows a notification at 15% and again at 5%." };
+
+        void CheckLowBattery()
+        {
+            if (battery < 0) return;
+            if (charging || battery > 25) { warnedLow = warnedCritical = false; return; }
+            if (!tLowBatt.Checked) return;
+            if (battery <= 5 && !warnedCritical) { warnedCritical = warnedLow = true; Warn("Mouse battery at " + battery + "%", "Plug in the cable now - the X3 is about to turn off."); }
+            else if (battery <= 15 && !warnedLow) { warnedLow = true; Warn("Mouse battery low: " + battery + "%", "Plug in the cable soon to charge your X3."); }
+        }
+
+        void Warn(string title, string text)
+        {
+            Log.W("Low battery warning: " + battery + "%");
+            tray.ShowBalloonTip(6000, title, text, ToolTipIcon.Warning);
+        }
 
         void Post(Action a) { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch { } }
 
@@ -150,13 +167,14 @@ namespace X3Control
                 nav[i].Click += delegate { ShowPage(n); };
             }
             dot.Paint += (s, e) => { T.Smooth(e.Graphics); using (var b = new SolidBrush(mouse.Connected ? T.Ok : T.Mute)) e.Graphics.FillEllipse(b, 1, 1, dot.Width - 3, dot.Height - 3); };
+            Add(side, battSide, 20, 420, 156, 40);
             Add(side, dot, 20, 474, 10, 10);
             Add(side, lblConn, 36, 466, 140, 24);
             Add(side, lblConn2, 20, 490, 156, 40);
 
             updBox.BackColor = T.Side;
             updBox.Visible = false;
-            Add(side, updBox, 12, 372, 160, 82);
+            Add(side, updBox, 12, 326, 160, 82);
             updBox.Paint += (s, e) =>
             {
                 T.Smooth(e.Graphics);
@@ -179,7 +197,7 @@ namespace X3Control
             var p = new Panel { Bounds = new Rectangle(T.S(184), 0, ClientSize.Width - T.S(184), ClientSize.Height), BackColor = T.Bg, Visible = false };
             Controls.Add(p);
             Add(p, new Label2(title, T.F(16f, true), T.Ink), 24, 18, 400, 34);
-            if (sub != null) Add(p, sub, 24, 52, 548, 22);
+            if (sub != null) Add(p, sub, 24, 52, i == 0 ? 380 : 548, 22);
             pages[i] = p;
             return p;
         }
@@ -188,6 +206,7 @@ namespace X3Control
         void BuildMousePage()
         {
             Panel p = NewPage(0, "Mouse", lblMouseSub);
+            Add(p, batt, 412, 20, 160, 52);
             var card = Add(p, new Card { Title = "DPI stages" }, 24, 84, 548, 300);
             Add(card, new Label2("Click a number to make that stage active", T.F(8.5f), T.Mute), 260, 14, 270, 22).TextAlign = ContentAlignment.MiddleRight;
             for (int k = 0; k < 6; k++)
@@ -391,26 +410,29 @@ namespace X3Control
         void BuildSettingsPage()
         {
             Panel p = NewPage(3, "Settings", null);
-            var app = Add(p, new Card { Title = "App" }, 24, 66, 548, 158);
-            Add(app, tStartup, 18, 44, 512, 50);
-            Add(app, tTray, 18, 98, 512, 50);
+            var app = Add(p, new Card { Title = "App" }, 24, 66, 548, 198);
+            tLowBatt.Checked = Settings.Get("lowBatteryWarn", true);
+            tLowBatt.Toggled += delegate { Settings.Set("lowBatteryWarn", tLowBatt.Checked); CheckLowBattery(); };
+            Add(app, tStartup, 18, 42, 512, 48);
+            Add(app, tTray, 18, 92, 512, 48);
+            Add(app, tLowBatt, 18, 142, 512, 48);
             tStartup.Checked = Startup.Enabled;
             tStartup.Toggled += delegate { Startup.Enabled = tStartup.Checked; };
             tTray.Checked = Settings.Get("closeToTray", true);
             tTray.Toggled += delegate { Settings.Set("closeToTray", tTray.Checked); };
 
-            var upd = Add(p, new Card { Title = "Updates" }, 24, 234, 548, 150);
-            Add(upd, tAuto, 18, 44, 512, 50);
+            var upd = Add(p, new Card { Title = "Updates" }, 24, 274, 548, 146);
+            Add(upd, tAuto, 18, 42, 512, 48);
             tAuto.Checked = Settings.Get("autoUpdate", true);
             tAuto.Toggled += delegate { Settings.Set("autoUpdate", tAuto.Checked); };
-            Add(upd, lblUpdStatus, 18, 102, 280, 34);
+            Add(upd, lblUpdStatus, 18, 98, 280, 34);
             SetStatus(lblUpdStatus, "You're on version " + Updater.CurrentText + ".", T.Mute);
-            Add(upd, new FlatButton { Text = "Release notes" }, 300, 102, 110, 32).Click += delegate { Open("https://github.com/" + Updater.Repo + "/releases"); };
-            Add(upd, new FlatButton { Text = "Check now" }, 420, 102, 110, 32).Click += delegate { CheckUpdate(true); };
+            Add(upd, new FlatButton { Text = "Release notes" }, 300, 98, 110, 32).Click += delegate { Open("https://github.com/" + Updater.Repo + "/releases"); };
+            Add(upd, new FlatButton { Text = "Check now" }, 420, 98, 110, 32).Click += delegate { CheckUpdate(true); };
 
-            var about = Add(p, new Card { Title = "About" }, 24, 394, 548, 110);
-            Add(about, lblAbout, 18, 42, 340, 54);
-            Add(about, new FlatButton { Text = "Open log folder" }, 390, 52, 140, 32).Click += delegate { Open(Paths.Data); };
+            var about = Add(p, new Card { Title = "About" }, 24, 430, 548, 100);
+            Add(about, lblAbout, 18, 38, 340, 50);
+            Add(about, new FlatButton { Text = "Open log folder" }, 390, 46, 140, 32).Click += delegate { Open(Paths.Data); };
         }
 
         static void Open(string target) { try { Process.Start(target); } catch { } }
@@ -475,7 +497,7 @@ namespace X3Control
         // ------------------------------------------------------------ status
         void OnConnection()
         {
-            if (!mouse.Connected) { dirty = false; battery = -1; }
+            if (!mouse.Connected) { dirty = false; battery = -1; charging = false; }
             LoadEditor(mouse.Config);
             RefreshLight();
             UpdateStatus();
@@ -495,8 +517,7 @@ namespace X3Control
             if (mouse.Connected)
             {
                 lblConn.Text = "X3 connected";
-                string mode = mouse.Cable ? "Cable" : "2.4G" + (battery >= 0 ? " · " + battery + "%" + (charging ? " charging" : "") : "");
-                lblConn2.Text = mode + (c != null ? "\n" + c.CurrentDpi + " DPI · " + c.RateHz + " Hz" : "");
+                lblConn2.Text = (mouse.Cable ? "Cable" : "2.4G receiver") + (c != null ? "\n" + c.CurrentDpi + " DPI · " + c.RateHz + " Hz" : "");
                 lblMouseSub.Text = c != null ? "Stage " + (c.Index + 1) + " of " + c.Count + " · " + c.CurrentDpi + " DPI · " + c.RateHz + " Hz" : "Reading settings...";
             }
             else
@@ -505,6 +526,13 @@ namespace X3Control
                 lblConn2.Text = mouse.Note ?? "";
                 lblMouseSub.Text = "Plug in the cable or receiver. If it's wireless, move the mouse to wake it.";
             }
+            batt.Percent = battSide.Percent = mouse.Connected ? battery : -1;
+            batt.Charging = battSide.Charging = mouse.Connected && battery >= 0 && charging;
+            string state = !mouse.Connected ? "Not connected" : battery < 0 ? "Reading battery..." :
+                charging ? (battery >= 100 ? "Fully charged" : "Charging") : mouse.Cable ? "On cable" : battery <= 15 ? "Low - charge soon" : "On battery";
+            batt.Sub = battSide.Sub = state;
+            battSide.Visible = mouse.Connected;
+            batt.Invalidate(); battSide.Invalidate();
             lblAbout.Text = "X3 Control " + Updater.CurrentText + "\n" + (mouse.Connected && mouse.Firmware.Length > 0 ? "Mouse firmware: " + mouse.Firmware : "T-WOLF X3 · YJX chip");
             RefreshTray();
         }
@@ -528,6 +556,8 @@ namespace X3Control
             if (trayMenu.Visible) return;
             trayMenu.Items.Clear();
             trayMenu.Items.Add("Open X3 Control", null, delegate { ShowMain(); }).Font = T.F(9.5f, true);
+            if (mouse.Connected && battery >= 0)
+                trayMenu.Items.Add(new ToolStripMenuItem("Battery " + battery + "%" + (charging ? " (charging)" : "")) { Enabled = false });
             trayMenu.Items.Add(new ToolStripSeparator());
             MouseConfig c = mouse.Config;
             if (c != null)
@@ -550,7 +580,7 @@ namespace X3Control
             }
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, delegate { reallyExit = true; Close(); });
-            string tip = "X3 Control" + (mouse.Connected && c != null ? " - " + c.CurrentDpi + " DPI" : "") + (battery >= 0 ? " - " + battery + "%" : "");
+            string tip = "X3 Control" + (mouse.Connected && c != null ? " - " + c.CurrentDpi + " DPI" : "") + (mouse.Connected && battery >= 0 ? " - battery " + battery + "%" + (charging ? " charging" : "") : "");
             tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
         }
 

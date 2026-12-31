@@ -23,11 +23,17 @@ namespace X3Control
         readonly Queue<Action<Yjx>> jobs = new Queue<Action<Yjx>>();
         volatile bool stop;
         Yjx yjx;
-        string lastLog;
+        string lastLog, lastBatteryRaw;
+        int batteryMisses;
+
+        // -1 = not known (yet, or this mouse doesn't report it in this mode)
+        public int BatteryPercent { get; private set; }
+        public bool Charging { get; private set; }
 
         public MouseService()
         {
             Note = "Looking for your mouse...";
+            BatteryPercent = -1;
             Firmware = "";
             thread = new Thread(Loop) { IsBackground = true, Name = "Mouse" };
             thread.Start();
@@ -63,6 +69,7 @@ namespace X3Control
                             yjx = y; Cable = y.Cable; Firmware = y.Firmware; Note = null; misses = 0;
                             Log.W("Connected (" + y.Format + "): " + y.Dev.Info + " firmware '" + y.Firmware + "'");
                             nextPoll = nextBattery = DateTime.MinValue;
+                            batteryMisses = 0; lastBatteryRaw = null;
                             Fire(ConnectionChanged, true);
                         }
                         else if (note != Note) { Note = note; Fire(ConnectionChanged, false); }
@@ -87,11 +94,21 @@ namespace X3Control
                             if (!c.SameAs(Config)) { Config = c; var h = ConfigChanged; if (h != null) h(c); }
                         }
                     }
-                    if (yjx != null && !Cable && DateTime.UtcNow >= nextBattery)
+                    if (yjx != null && DateTime.UtcNow >= nextBattery)
                     {
-                        int[] b = yjx.Battery();
-                        nextBattery = DateTime.UtcNow.AddSeconds(b == null ? 10 : 60);
-                        if (b != null) { var h = BatteryChanged; if (h != null) h(b[0], b[1] == 1); }
+                        string raw;
+                        int[] b = yjx.Battery(out raw);
+                        if (b == null) batteryMisses++; else batteryMisses = 0;
+                        nextBattery = DateTime.UtcNow.AddSeconds(b != null ? 30 : batteryMisses < 4 ? 8 : 60);
+                        if (raw != lastBatteryRaw && (b == null || lastBatteryRaw == null)) Log.W("Battery reply: " + raw);
+                        lastBatteryRaw = raw;
+                        int pct = b == null ? -1 : b[0];
+                        bool chg = b != null && b[1] == 1;
+                        if (pct != BatteryPercent || chg != Charging)
+                        {
+                            BatteryPercent = pct; Charging = chg;
+                            var h = BatteryChanged; if (h != null) h(pct, chg);
+                        }
                     }
                 }
                 catch (Exception ex) { Log.W("Mouse thread: " + ex.Message); Drop(null); }
@@ -106,6 +123,7 @@ namespace X3Control
             if (yjx != null) { try { yjx.Dispose(); } catch { } yjx = null; }
             Config = null;
             Note = "Mouse not found";
+            if (BatteryPercent >= 0) { BatteryPercent = -1; Charging = false; var h = BatteryChanged; if (h != null) h(-1, false); }
             Fire(ConnectionChanged, false);
         }
 

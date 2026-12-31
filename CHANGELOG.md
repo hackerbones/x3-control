@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.0
+
+- Battery: shows the mouse's battery level with a battery icon at the top of the Mouse page and in the sidebar.
+- Shows when it's charging, and reads the battery on the cable too, not only on the 2.4G receiver.
+- Battery level in the tray menu and the tray icon's tooltip.
+- Low-battery notification at 15% and again at 5% (turn it off in Settings).
+- The log records what the mouse sends back for the battery, to help fix it if it doesn't show.
+
 ## 3.0.1
 
 - If GitHub can't be reached, the update check retries after 30 minutes instead of 6 hours, and the log shows why.

@@ -193,17 +193,17 @@ namespace X3Control
             return c;
         }
 
-        // Returns {percent, charging} or null.
-        public int[] Battery()
+        // Returns {percent, charging} or null. raw gets the reply bytes (for the log).
+        public int[] Battery(out string raw)
         {
             string err;
-            if (F0)
-            {
-                byte[] r = Xfer(BodyF0(new byte[] { 0x30, T_READ, 0x0B, 0x2E, 1, 1, 1 }, null), 800, out err);
-                return r != null && r[7] <= 100 ? new[] { (int)r[7], r[8] == 1 ? 1 : 0 } : null;
-            }
-            byte[] q = Xfer(Frame55(0x30, T_READ, new byte[] { 0x2E, 1, 1, 0, 0, 0 }), 800, out err);
-            return q != null && q[8] <= 100 ? new[] { (int)q[8], q[9] == 1 ? 1 : 0 } : null;
+            byte[] r = F0 ? Xfer(BodyF0(new byte[] { 0x30, T_READ, 0x0B, 0x2E, 1, 1, 1 }, null), 800, out err)
+                          : Xfer(Frame55(0x30, T_READ, new byte[] { 0x2E, 1, 1, 0, 0, 0 }), 800, out err);
+            raw = r == null ? "no reply (" + err + ")" : Hid.Hex(r, 16);
+            if (r == null) return null;
+            int p = r[7 + Off], ch = r[8 + Off];
+            if (p < 1 || p > 100) return null;
+            return new[] { p, ch == 1 ? 1 : 0 };
         }
 
         // Read-modify-write of the settings block, then read back to confirm.

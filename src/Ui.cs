@@ -317,3 +317,45 @@ namespace X3Control
         }
     }
 }
+
+namespace X3Control
+{
+    // Battery icon with a big percentage and a small line under it.
+    class BatteryView : Base
+    {
+        public int Percent = -1;
+        public bool Charging;
+        public string Sub = "";
+
+        public static Color LevelColor(int p) { return p < 0 ? T.Mute : p <= 15 ? T.Acc : p <= 30 ? T.Warn : T.Ok; }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; T.Smooth(g);
+            float bw = T.Sf(34), bh = T.Sf(18), bx = 1, by = (Height - bh) / 2f;
+            Color c = LevelColor(Percent);
+            using (var pen = new Pen(Percent < 0 ? T.Line : c, T.Sf(1.6f)))
+            using (var p = T.Round(new RectangleF(bx, by, bw, bh), T.Sf(4)))
+                g.DrawPath(pen, p);
+            using (var b = new SolidBrush(Percent < 0 ? T.Line : c))
+                g.FillRectangle(b, bx + bw + T.Sf(1), by + bh * 0.3f, T.Sf(2.5f), bh * 0.4f);
+            if (Percent >= 0)
+            {
+                float inner = (bw - T.Sf(5)) * Math.Max(4, Percent) / 100f;
+                using (var b = new SolidBrush(c)) using (var p = T.Round(new RectangleF(bx + T.Sf(2.5f), by + T.Sf(2.5f), inner, bh - T.Sf(5)), T.Sf(2)))
+                    g.FillPath(b, p);
+            }
+            if (Charging)
+            {
+                float cx = bx + bw / 2, cy = by + bh / 2, s = T.Sf(1);
+                var bolt = new[] { new PointF(cx + 2 * s, cy - 7 * s), new PointF(cx - 4 * s, cy + 1 * s), new PointF(cx, cy + 1 * s),
+                                   new PointF(cx - 2 * s, cy + 7 * s), new PointF(cx + 4 * s, cy - 1 * s), new PointF(cx, cy - 1 * s) };
+                using (var b = new SolidBrush(Color.White)) using (var pen = new Pen(T.Bg, T.Sf(1.2f))) { g.DrawPolygon(pen, bolt); g.FillPolygon(b, bolt); }
+            }
+            int tx = (int)(bx + bw + T.Sf(12));
+            string big = Percent >= 0 ? Percent + "%" : "--";
+            T.Text(g, big, T.F(15f, true), Percent >= 0 ? T.Ink : T.Mute, new Rectangle(tx, 0, Width - tx, Height / 2 + T.S(4)), TextFormatFlags.Bottom);
+            T.Text(g, Sub, T.F(8.5f), T.Mute, new Rectangle(tx, Height / 2 + T.S(4), Width - tx, Height / 2 - T.S(4)), TextFormatFlags.Top);
+        }
+    }
+}
