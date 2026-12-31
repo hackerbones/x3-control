@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.2
+
+- Fix: the battery level now shows. The mouse answered before the window was ready, so the first reading was lost, and a battery that stays at the same level (like 100%) never sent another one.
+
 ## 3.1.1
 
 - Battery: tries every battery request known for this chip, on every channel of the mouse, and remembers the one that answers. 3.1.0 only tried one.

@@ -136,7 +136,12 @@ namespace X3Control
             base.SetVisibleCore(value);
         }
 
-        protected override void OnHandleCreated(EventArgs e) { Native.DarkTitle(Handle); base.OnHandleCreated(e); }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            Native.DarkTitle(Handle);
+            base.OnHandleCreated(e);
+            BeginInvoke(new Action(OnConnection)); // catch up on anything the mouse thread reported before the window existed
+        }
 
         static T2 Add<T2>(Control parent, T2 c, int x, int y, int w, int h) where T2 : Control
         {
@@ -513,6 +518,10 @@ namespace X3Control
 
         void UpdateStatus()
         {
+            // Always take the latest values from the mouse thread: events that fire before the
+            // window exists are lost, and the battery only raises an event when it changes.
+            battery = mouse.Connected ? mouse.BatteryPercent : -1;
+            charging = battery >= 0 && mouse.Charging;
             MouseConfig c = mouse.Config;
             dot.Invalidate();
             if (mouse.Connected)
