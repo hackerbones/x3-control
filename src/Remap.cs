@@ -39,7 +39,7 @@ namespace X3Control
             new ActionDef("m_middle", "Middle click"),
             new ActionDef("m_back", "Back"),
             new ActionDef("m_forward", "Forward"),
-            new ActionDef("sniper", "Sniper (slow while held)"),
+            new ActionDef("sniper", "Sniper (lowest DPI while held)"),
             new ActionDef("media_play", "Play / pause"),
             new ActionDef("media_next", "Next track"),
             new ActionDef("media_prev", "Previous track"),
@@ -54,6 +54,50 @@ namespace X3Control
         static readonly Mapping[][] profiles = new Mapping[3][];
         static volatile Mapping[] current = new Mapping[Count];
         static readonly uint ownPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+
+        // ---- "only while playing": a profile can be limited to one game being the window in front
+        public const string DefaultGame = "FortniteClient-Win64-Shipping";
+        public static string Game { get; private set; }
+        static readonly bool[] gameOnly = new bool[3];
+        static volatile bool gameInFront;
+        static System.Threading.Timer gameWatch;
+        public static event Action<bool> GameInFrontChanged;
+        public static bool GameOnly { get { return gameOnly[Active]; } }
+        public static bool GameInFront { get { return gameInFront; } }
+
+        public static void SetGameOnly(bool on) { gameOnly[Active] = on; Settings.Set("p" + Active + ".gameOnly", on); }
+        public static void SetGame(string exe)
+        {
+            exe = (exe ?? "").Trim();
+            if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) exe = exe.Substring(0, exe.Length - 4);
+            if (exe.Length == 0) exe = DefaultGame;
+            Game = exe; Settings.Set("game", exe); CheckGame();
+        }
+
+        static uint lastPid; static string lastName = "";
+        static void CheckGame()
+        {
+            bool now = false;
+            try
+            {
+                uint pid;
+                IntPtr h = Native.GetForegroundWindow();
+                if (h != IntPtr.Zero && Native.GetWindowThreadProcessId(h, out pid) != 0)
+                {
+                    if (pid != lastPid)
+                    {
+                        lastPid = pid;
+                        try { lastName = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { lastName = ""; }
+                    }
+                    now = string.Equals(lastName, Game, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch { }
+            if (now != gameInFront) { gameInFront = now; var ev = GameInFrontChanged; if (ev != null) ev(now); }
+        }
+
+        // Raised for "sniper": true when the button goes down, false when it comes back up.
+        public static event Action<bool> SniperChanged;
 
         static Thread hookThread;
         static uint hookThreadId;
@@ -75,6 +119,9 @@ namespace X3Control
                 }
             }
             Active = Math.Max(0, Math.Min(2, Settings.Get("profile", 0)));
+            for (int p = 0; p < 3; p++) gameOnly[p] = Settings.Get("p" + p + ".gameOnly", false);
+            Game = Settings.Get("game", DefaultGame);
+            if (gameWatch == null) gameWatch = new System.Threading.Timer(_ => CheckGame(), null, 0, 400);
             Apply();
         }
 
@@ -155,7 +202,8 @@ namespace X3Control
                         Mapping m = current[btn];
                         // Left and right always work normally over X3 Control's own windows,
                         // so a remap can always be undone.
-                        if (m != null && !m.IsDefault && (btn < Left || !OverOwnWindow(info.x, info.y)))
+                        bool allowed = !gameOnly[Active] || gameInFront;
+                        if (m != null && !m.IsDefault && allowed && (btn < Left || !OverOwnWindow(info.x, info.y)))
                         {
                             try { Perform(m, down); } catch { }
                             return new IntPtr(1);
@@ -202,6 +250,10 @@ namespace X3Control
 
         static void Sniper(bool down)
         {
+            // games read the mouse directly and ignore the Windows pointer speed, so the app also
+            // drops the mouse's own DPI while the button is held (handled by the window)
+            var ev = SniperChanged;
+            if (ev != null) ThreadPool.QueueUserWorkItem(_ => ev(down));
             if (down)
             {
                 int s = 10;

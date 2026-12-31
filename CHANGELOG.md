@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.7.0
+
+- "Only while playing": each profile can be set to work only while a chosen game (Fortnite by default, or any open app) is the window in front. Everywhere else your buttons work normally.
+- Sniper now works in games: while you hold the button, the mouse drops to its lowest DPI stage, then goes back when you let go. Games ignore the Windows pointer speed the old sniper used.
+
 ## 3.6.0
 
 - Updates install and restart by themselves: once an update downloads, the button counts down "Restarting in 5 s" and the app comes back on the same page, in full screen if it was.

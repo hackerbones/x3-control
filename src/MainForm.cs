@@ -106,6 +106,13 @@ namespace X3Control
         readonly Label2[] btnName = new Label2[Remap.Count], btnSub = new Label2[Remap.Count];
         readonly DarkCombo[] actBox = new DarkCombo[Remap.Count];
         readonly KeyBox[] keyBox = new KeyBox[Remap.Count];
+        // "Only while playing" for the active profile
+        readonly Row gameRow = new Row();
+        readonly Toggle tGame = new Toggle { Text = "Only while playing" };
+        readonly DarkCombo gameBox = new DarkCombo();
+        class GameItem { public string Exe, Label; public override string ToString() { return Label; } }
+        int sniperRestore = -1;
+
         // After left or right is remapped, it's undone unless confirmed in time.
         readonly Row confirmRow = new Row();
         readonly Label2 lblConfirm = new Label2("", T.F(9.5f), T.Ink);
@@ -616,9 +623,16 @@ namespace X3Control
         void BuildButtonsPage()
         {
             Panel p = pages[2];
-            p.Controls.AddRange(new Control[] { lblBtnBig, lblBtnSub, hdrProfile, segProfile, lblTip, confirmRow });
+            p.Controls.AddRange(new Control[] { lblBtnBig, lblBtnSub, hdrProfile, segProfile, lblTip, confirmRow, gameRow });
+            gameRow.Controls.AddRange(new Control[] { tGame, gameBox });
+            tGame.Toggled += delegate { Remap.SetGameOnly(tGame.Checked); UpdateGameHint(); };
+            gameBox.DropDown += delegate { FillGames(); };
+            gameBox.SelectedIndexChanged += delegate { if (!loading && gameBox.SelectedItem is GameItem) { Remap.SetGame(((GameItem)gameBox.SelectedItem).Exe); UpdateGameHint(); } };
+            Remap.GameInFrontChanged += on => Post(UpdateGameHint);
+            Remap.SniperChanged += down => Post(() => Sniper(down));
+            FillGames();
             lblBtnBig.TextAlign = lblBtnSub.TextAlign = ContentAlignment.MiddleCenter;
-            lblTip.Text = "Over X3 Control's own window, left and right click always work normally, so you can change them back. For Fortnite, binding the side buttons in Fortnite's keybinds is the most reliable.";
+            lblTip.Text = "Over X3 Control's own window, left and right click always work normally, so you can change them back.";
             segProfile.Picked += i => { CancelConfirm(true); Remap.SetProfile(i); LoadButtons(); RefreshTray(); };
             for (int b = 0; b < Remap.Count; b++)
             {
@@ -685,10 +699,16 @@ namespace X3Control
             lblBtnSub.Height = T.S(44);
             Place(hdrProfile, rx, y, T.S(200), T.S(36));
             Place(segProfile, rx, y + T.S(46), R, T.S(40));
-            int ry = y + T.S(104), tipH = T.S(56);
-            int rowH = Clamp((y + h - ry - tipH) / Order.Length, T.S(56), T.S(96));
+            int gy = y + T.S(96), gh = T.S(62);
+            int comboW = Clamp(R * 30 / 100, T.S(150), T.S(240));
+            Place(gameRow, rx, gy, R, gh);
+            Place(tGame, 0, 0, R - comboW - T.S(16), gh);
+            Place(gameBox, R - comboW, (gh - T.S(30)) / 2, comboW, T.S(30));
+            int ry = gy + gh, tipH = T.S(48);
+            int rowH = Clamp((y + h - ry - tipH) / Order.Length, T.S(50), T.S(96));
             int nameW = Clamp(R * 30 / 100, T.S(120), T.S(220)), gap = T.S(10);
-            int restW = R - nameW, comboW = restW * 52 / 100;
+            int restW = R - nameW;
+            comboW = restW * 52 / 100;
             for (int k = 0; k < Order.Length; k++)
             {
                 int b = Order[k];
@@ -719,7 +739,79 @@ namespace X3Control
                 keyBox[b].Invalidate();
             }
             lblBtnBig.Text = Remap.ProfileNames[Remap.Active] + " profile";
+            tGame.Checked = Remap.GameOnly;
+            SelectGame();
             loading = false;
+            UpdateGameHint();
+        }
+
+        static string GameLabel(string exe)
+        {
+            return string.Equals(exe, Remap.DefaultGame, StringComparison.OrdinalIgnoreCase) ? "Fortnite" : exe;
+        }
+
+        // Fortnite first, then every app that has a window open right now.
+        void FillGames()
+        {
+            bool was = loading; loading = true;
+            gameBox.Items.Clear();
+            gameBox.Items.Add(new GameItem { Exe = Remap.DefaultGame, Label = "Fortnite" });
+            var names = new System.Collections.Generic.SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.Equals(Remap.Game, Remap.DefaultGame, StringComparison.OrdinalIgnoreCase)) names.Add(Remap.Game);
+            try
+            {
+                string me = Process.GetCurrentProcess().ProcessName;
+                foreach (Process pr in Process.GetProcesses())
+                {
+                    try
+                    {
+                        if (pr.MainWindowHandle != IntPtr.Zero && pr.MainWindowTitle.Length > 0 && pr.ProcessName != me &&
+                            !string.Equals(pr.ProcessName, Remap.DefaultGame, StringComparison.OrdinalIgnoreCase) && pr.ProcessName != "explorer")
+                            names.Add(pr.ProcessName);
+                    }
+                    catch { }
+                    finally { pr.Dispose(); }
+                }
+            }
+            catch { }
+            foreach (string n in names) gameBox.Items.Add(new GameItem { Exe = n, Label = n });
+            SelectGame();
+            loading = was;
+        }
+
+        void SelectGame()
+        {
+            foreach (object o in gameBox.Items)
+                if (string.Equals(((GameItem)o).Exe, Remap.Game, StringComparison.OrdinalIgnoreCase)) { gameBox.SelectedItem = o; return; }
+        }
+
+        void UpdateGameHint()
+        {
+            string g = GameLabel(Remap.Game);
+            tGame.Hint = !tGame.Checked ? "This profile's remaps work in every app" :
+                Remap.GameInFront ? "On now - " + g + " is in front" : "Only when " + g + " is in front";
+            tGame.Invalidate();
+            gameBox.Enabled = tGame.Checked;
+        }
+
+        // Sniper: drop the mouse's own DPI to its lowest stage while the button is held (works in every game).
+        void Sniper(bool down)
+        {
+            MouseConfig c = mouse.Config;
+            if (!mouse.Connected || c == null) return;
+            if (down)
+            {
+                int low = 0;
+                for (int k = 1; k < c.Count; k++) if (c.Dpis[k] < c.Dpis[low]) low = k;
+                if (sniperRestore < 0) sniperRestore = c.Index;
+                if (low != c.Index) mouse.Run(y => y.WriteConfig(-1, -1, -1, low, null), null);
+            }
+            else if (sniperRestore >= 0)
+            {
+                int back = sniperRestore;
+                sniperRestore = -1;
+                mouse.Run(y => y.WriteConfig(-1, -1, -1, back, null), r => mouse.Refresh());
+            }
         }
 
         void SaveButton(int b)
