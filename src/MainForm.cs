@@ -19,11 +19,12 @@ namespace X3Control
         {
             var g = e.Graphics; T.Smooth(g);
             bool on = Selected && Enabled;
-            if (on) T.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Height / 2f, T.Ink, Color.Empty);
+            Color fill = Led.R + Led.G + Led.B < 120 ? T.Ink : Led;
+            if (on) T.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Height / 2f, fill, Color.Empty);
             else if (hover && Enabled) T.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Height / 2f, T.Hover, Color.Empty);
             float d = T.Sf(7);
-            using (var b = new SolidBrush(Enabled ? Led : T.Raised)) g.FillEllipse(b, T.Sf(11), (Height - d) / 2f, d, d);
-            T.Text(g, Number.ToString(), T.D(12f, 2), on ? T.Bg : Enabled ? T.Ink : T.Dim, new Rectangle(T.S(22), 0, Width - T.S(28), Height), TextFormatFlags.HorizontalCenter);
+            using (var b = new SolidBrush(on ? T.TextOn(fill) : Enabled ? Led : T.Raised)) g.FillEllipse(b, T.Sf(11), (Height - d) / 2f, d, d);
+            T.Text(g, Number.ToString(), T.D(12f, 2), on ? T.TextOn(fill) : Enabled ? T.Ink : T.Dim, new Rectangle(T.S(22), 0, Width - T.S(28), Height), TextFormatFlags.HorizontalCenter);
         }
     }
 
@@ -569,6 +570,8 @@ namespace X3Control
             MouseArt.Fx fx = MouseArt.Fx.Static;
             if (c != null && c.Light < 8) lit = !EffectFor(c.Light, out fx);
             foreach (MouseArt a in arts) { a.Led = led; a.LedOn = lit; a.Effect = fx; a.Invalidate(); }
+            // the whole app takes the colour of the mouse's light
+            if (T.SetAccent(lit ? led : Color.Black)) { top.Invalidate(true); foreach (Panel p in pages) p.Invalidate(true); }
             bool anim = lit && fx != MouseArt.Fx.Static;
             if (anim && !animTimer.Enabled) { animClock.Restart(); animTimer.Start(); }
             else if (!anim && animTimer.Enabled) animTimer.Stop();

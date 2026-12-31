@@ -87,6 +87,38 @@ namespace X3Control
             }
         }
 
+        // Accent: the colour of the mouse's light, used for everything that's selected or on.
+        public static Color Acc = Color.FromArgb(236, 234, 228), OnAcc = Color.FromArgb(15, 16, 18);
+
+        // Returns true when the accent changed.
+        public static bool SetAccent(Color led)
+        {
+            Color a;
+            if (led.R + led.G + led.B < 60) a = Ink;
+            else
+            {
+                // lift pure LED colours a little so they read on the dark background
+                float lum = (0.299f * led.R + 0.587f * led.G + 0.114f * led.B) / 255f;
+                float mix = lum < 0.35f ? 0.35f : 0.12f;
+                a = Color.FromArgb((int)(led.R + (255 - led.R) * mix), (int)(led.G + (255 - led.G) * mix), (int)(led.B + (255 - led.B) * mix));
+            }
+            if (a.ToArgb() == Acc.ToArgb()) return false;
+            Acc = a;
+            OnAcc = TextOn(a);
+            return true;
+        }
+
+        public static Color TextOn(Color c)
+        {
+            float lum = (0.299f * c.R + 0.587f * c.G + 0.114f * c.B) / 255f;
+            return lum > 0.55f ? Bg : Color.White;
+        }
+
+        public static Color Mix(Color a, Color b, float t)
+        {
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
         // An LED colour that reads on the dark background (black means "off").
         public static Color Led(Color c) { return c.R + c.G + c.B < 60 ? Dim : Color.FromArgb(c.R, c.G, c.B); }
     }
@@ -130,17 +162,17 @@ namespace X3Control
         {
             var g = e.Graphics; T.Smooth(g);
             bool solid = (Primary || Selected) && Enabled;
-            Color fill = solid ? (hover ? Color.White : T.Ink) : hover && Enabled ? T.Hover : Color.Transparent;
+            Color fill = solid ? (hover ? T.Mix(T.Acc, Color.White, 0.2f) : T.Acc) : hover && Enabled ? T.Hover : Color.Transparent;
             Color border = solid ? fill : AlignLeft ? (hover && Enabled ? T.Hover : Color.Transparent) : T.Line;
             if (Selected && !Enabled) { fill = T.Raised; border = T.Raised; }
             T.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), T.Sf(6), fill, border);
-            Color ink = solid ? T.Bg : Enabled ? T.Ink : T.Dim;
+            Color ink = solid ? T.OnAcc : Enabled ? T.Ink : T.Dim;
             if (AlignLeft)
             {
                 int x = T.S(14);
                 if (Prefix.Length > 0)
                 {
-                    T.Text(g, Prefix, T.D(10f), solid ? Color.FromArgb(110, 110, 110) : T.Dim, new Rectangle(x, 0, T.S(22), Height));
+                    T.Text(g, Prefix, T.D(10f), solid ? T.Mix(T.OnAcc, T.Acc, 0.45f) : T.Dim, new Rectangle(x, 0, T.S(22), Height));
                     x += T.S(26);
                 }
                 T.Text(g, Text, T.F(10f, Selected), ink, new Rectangle(x, 0, Width - x - T.S(8), Height));
@@ -184,9 +216,9 @@ namespace X3Control
             {
                 Rectangle r = Cell(i);
                 bool on = i == sel;
-                if (on) T.Fill(g, r, T.Sf(6), Enabled ? T.Ink : T.Raised, Color.Empty);
+                if (on) T.Fill(g, r, T.Sf(6), Enabled ? T.Acc : T.Raised, Color.Empty);
                 else if (i == hot && Enabled) T.Fill(g, r, T.Sf(6), T.Hover, Color.Empty);
-                T.Text(g, Items[i], T.F(9.5f, on), on ? (Enabled ? T.Bg : T.Mute) : Enabled ? (i == hot ? T.Ink : T.Mute) : T.Dim, r, TextFormatFlags.HorizontalCenter);
+                T.Text(g, Items[i], T.F(9.5f, on), on ? (Enabled ? T.OnAcc : T.Mute) : Enabled ? (i == hot ? T.Ink : T.Mute) : T.Dim, r, TextFormatFlags.HorizontalCenter);
             }
         }
     }
@@ -216,7 +248,7 @@ namespace X3Control
             float cy = Height / 2f, h = T.Sf(2);
             using (var b = new SolidBrush(T.Line)) g.FillRectangle(b, Pad, cy - h / 2, Width - 2 * Pad, h);
             float x = X(val);
-            Color c = Enabled ? T.Ink : T.Dim;
+            Color c = Enabled ? T.Acc : T.Dim;
             using (var b = new SolidBrush(c)) g.FillRectangle(b, Pad, cy - h / 2, x - Pad, h);
             float tw = T.Sf(drag || hover ? 7 : 6), th = T.Sf(18);
             T.Fill(g, new RectangleF(x - tw / 2, cy - th / 2, tw, th), tw / 2, c, Color.Empty);
@@ -239,9 +271,9 @@ namespace X3Control
         {
             var g = e.Graphics; T.Smooth(g);
             int tw = T.S(38), th = T.S(22), tx = Width - tw - 1, ty = (Height - th) / 2;
-            T.Fill(g, new RectangleF(tx, ty, tw, th), th / 2f, on ? T.Ink : T.Raised, on ? T.Ink : T.Line);
+            T.Fill(g, new RectangleF(tx, ty, tw, th), th / 2f, on ? T.Acc : T.Raised, on ? T.Acc : T.Line);
             float d = th - T.Sf(8), kx = on ? tx + tw - d - T.Sf(4) : tx + T.Sf(4);
-            using (var b = new SolidBrush(on ? T.Bg : T.Mute)) g.FillEllipse(b, kx, ty + T.Sf(4), d, d);
+            using (var b = new SolidBrush(on ? T.OnAcc : T.Mute)) g.FillEllipse(b, kx, ty + T.Sf(4), d, d);
             int mid = Height / 2;
             T.Text(g, Text, T.F(10f), Enabled ? T.Ink : T.Mute, new Rectangle(0, Hint.Length > 0 ? mid - T.S(21) : 0, tx - T.S(16), Hint.Length > 0 ? T.S(22) : Height));
             if (Hint.Length > 0) T.Text(g, Hint, T.F(8.5f), T.Mute, new Rectangle(0, mid + T.S(1), tx - T.S(16), T.S(20)));
@@ -294,7 +326,7 @@ namespace X3Control
         {
             var g = e.Graphics; T.Smooth(g);
             bool f = Focused;
-            T.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), T.Sf(6), T.Panel, f ? T.Ink : T.Line);
+            T.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), T.Sf(6), T.Panel, f ? T.Acc : T.Line);
             string s = f ? "Press a key..." : Value == Keys.None ? "Click, then press a key" : Remap.KeyName(Value);
             T.Text(g, s, Value != Keys.None && !f ? T.D(11f) : T.F(9.5f), f || Value == Keys.None ? T.Mute : T.Ink, new Rectangle(T.S(12), 0, Width - T.S(24), Height));
         }
@@ -316,9 +348,9 @@ namespace X3Control
         {
             if (e.Index < 0) return;
             bool hot = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
-            using (var b = new SolidBrush(hot ? T.Ink : T.Panel)) e.Graphics.FillRectangle(b, e.Bounds);
+            using (var b = new SolidBrush(hot ? T.Acc : T.Panel)) e.Graphics.FillRectangle(b, e.Bounds);
             var r = e.Bounds; r.X += T.S(10); r.Width -= T.S(10);
-            TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, r, hot ? T.Bg : T.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font, r, hot ? T.OnAcc : T.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }
 
@@ -371,7 +403,7 @@ namespace X3Control
                 Rectangle r = Cell(i, g);
                 bool on = i == sel;
                 T.Text(g, Items[i], T.D(11.5f, on ? 2 : 1), on || i == hot ? T.Ink : T.Mute, r, TextFormatFlags.HorizontalCenter);
-                if (on) using (var b = new SolidBrush(T.Ink)) g.FillRectangle(b, r.X + T.S(14), Height - T.S(2), r.Width - T.S(28), T.S(2));
+                if (on) using (var b = new SolidBrush(T.Acc)) g.FillRectangle(b, r.X + T.S(14), Height - T.S(3), r.Width - T.S(28), T.S(3));
             }
         }
     }
@@ -535,6 +567,20 @@ namespace X3Control
             s = Math.Min(Width / 106f, Height / 168f);
             if (s <= 0) return;
             ox = (Width - 100 * s) / 2f; oy = (Height - 162 * s) / 2f;
+
+            // the room lit by the mouse: a wide soft glow behind the drawing, in the effect's colour
+            if (LedOn)
+            {
+                Color ac; float ak;
+                LightAt(100, out ac, out ak);
+                using (var path = new GraphicsPath())
+                {
+                    float gw = Math.Min(Width * 1.1f, 190 * s), gh = Math.Min(Height * 1.05f, 220 * s);
+                    path.AddEllipse((Width - gw) / 2f, oy + 82 * s - gh / 2f, gw, gh);
+                    using (var br = new PathGradientBrush(path) { CenterColor = Color.FromArgb((int)(60 * ak), ac), SurroundColors = new[] { Color.FromArgb(0, ac) } })
+                        g.FillPath(br, path);
+                }
+            }
 
             // soft shadow, and the LED light spilling onto the desk
             for (int i = 0; i < 4; i++)
@@ -783,7 +829,7 @@ namespace X3Control
         {
             var g = e.Graphics; T.Smooth(g);
             var r = e.ImageRectangle; float d = T.Sf(7);
-            using (var b = new SolidBrush(T.Ink)) g.FillEllipse(b, r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
+            using (var b = new SolidBrush(T.Acc)) g.FillEllipse(b, r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
         }
         class DarkColors : ProfessionalColorTable
         {

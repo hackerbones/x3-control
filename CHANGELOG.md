@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.5.0
+
+- The app takes the colour of your mouse's light: selected options, sliders, switches, the tab underline and buttons all use the active DPI stage's colour, and change when you switch stage.
+- The active DPI stage's number is filled with that stage's own colour.
+- A soft glow of the lighting effect plays behind the mouse drawing.
+- Text on coloured buttons switches between dark and white so it stays readable on any colour.
+
 ## 3.4.0
 
 - The mouse drawing plays the effect your X3 is on: Wave flows a rainbow through it, Neon shifts colours, Color cycle steps through colours, YoYo bounces a light up and down, Single flash blinks, Breathing fades in and out. Steady effects show the active DPI stage's colour, and Off turns the light off.
