@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.0
+
+- The mouse drawing plays the effect your X3 is on: Wave flows a rainbow through it, Neon shifts colours, Color cycle steps through colours, YoYo bounces a light up and down, Single flash blinks, Breathing fades in and out. Steady effects show the active DPI stage's colour, and Off turns the light off.
+- If you renamed an effect (for example to "Rainbow" or "Static"), the drawing follows the name you gave it.
+- Bigger, more detailed drawing: metal sheen, depth in every opening, the ribs inside the shell, a rounded wheel, and the light spilling onto the desk.
+
 ## 3.3.1
 
 - Fix: the "Restart to update" button was hidden behind the tabs in 3.2.0 and 3.3.0. It now always shows in the top bar, and the Check now button on the Settings page turns into it when an update is ready.

@@ -446,6 +446,52 @@ namespace X3Control
         public bool LedOn = true;
         public int Highlight = -1;
 
+        // Which lighting effect to play, and the clock that drives it.
+        public enum Fx { Static, Wave, Neon, Cycle, YoYo, Flash, Breathing }
+        public Fx Effect = Fx.Static;
+        public float Time;
+        public bool Animated { get { return LedOn && Effect != Fx.Static; } }
+
+        static Color Hue(float h)
+        {
+            h = ((h % 360) + 360) % 360;
+            float x = 1 - Math.Abs(h / 60 % 2 - 1);
+            float r = 0, gg = 0, b = 0;
+            if (h < 60) { r = 1; gg = x; } else if (h < 120) { r = x; gg = 1; } else if (h < 180) { gg = 1; b = x; }
+            else if (h < 240) { gg = x; b = 1; } else if (h < 300) { r = x; b = 1; } else { r = 1; b = x; }
+            return Color.FromArgb((int)(r * 255), (int)(gg * 255), (int)(b * 255));
+        }
+
+        static readonly float[] CycleHues = { 0, 30, 60, 120, 180, 240, 290 };
+
+        // Colour and brightness (0..1) of the light at height y (0 top .. 160 bottom) right now.
+        void LightAt(float y, out Color c, out float k)
+        {
+            c = Led; k = 1f;
+            float t = Time;
+            switch (Effect)
+            {
+                case Fx.Wave: c = Hue(t * 120 - y * 2.4f); break;
+                case Fx.Neon: c = Hue(t * 45 + (float)Math.Sin(t * 0.7) * 40 - y * 0.6f); break;
+                case Fx.Cycle:
+                    {
+                        float step = t / 0.9f; int i = (int)Math.Floor(step);
+                        c = Hue(CycleHues[((i % CycleHues.Length) + CycleHues.Length) % CycleHues.Length]);
+                        float f = step - i; k = f < 0.15f ? f / 0.15f : f > 0.85f ? (1 - f) / 0.15f : 1f;
+                        break;
+                    }
+                case Fx.YoYo:
+                    {
+                        float band = 80 + 70 * (float)Math.Sin(t * 2.4);
+                        float d = (y - band) / 26f;
+                        k = 0.08f + 0.92f * (float)Math.Exp(-d * d);
+                        break;
+                    }
+                case Fx.Flash: { float f = t % 1.3f; k = f < 0.18f ? 1f : 0.04f; break; }
+                case Fx.Breathing: { float b = (float)Math.Sin(t * Math.PI / 3); k = 0.06f + 0.94f * b * b; break; }
+            }
+        }
+
         float s, ox, oy;
         PointF P(float x, float y) { return new PointF(ox + x * s, oy + y * s); }
         RectangleF R(float x, float y, float w, float h) { return new RectangleF(ox + x * s, oy + y * s, w * s, h * s); }
@@ -485,11 +531,25 @@ namespace X3Control
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; T.Smooth(g);
-            s = Math.Min(Width / 112f, Height / 172f);
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            s = Math.Min(Width / 106f, Height / 168f);
             if (s <= 0) return;
-            ox = (Width - 100 * s) / 2f; oy = (Height - 164 * s) / 2f;
+            ox = (Width - 100 * s) / 2f; oy = (Height - 162 * s) / 2f;
 
-            using (var b = new SolidBrush(Color.FromArgb(80, 0, 0, 0))) g.FillEllipse(b, R(6, 150, 88, 14));
+            // soft shadow, and the LED light spilling onto the desk
+            for (int i = 0; i < 4; i++)
+                using (var b = new SolidBrush(Color.FromArgb(34, 0, 0, 0))) g.FillEllipse(b, R(10 - i * 2.5f, 148 - i * 0.8f, 80 + i * 5, 12 + i * 1.6f));
+            if (LedOn)
+            {
+                Color fc; float fk;
+                LightAt(150, out fc, out fk);
+                using (var path = new GraphicsPath())
+                {
+                    path.AddEllipse(R(8, 138, 84, 30));
+                    using (var br = new PathGradientBrush(path) { CenterColor = Color.FromArgb((int)(70 * fk), fc), SurroundColors = new[] { Color.FromArgb(0, fc) } })
+                        g.FillPath(br, path);
+                }
+            }
 
             // side buttons (dark, on the left edge)
             SideButton(g, R(-1.5f, 62, 5, 14), Highlight == 2 || Highlight == 9);
@@ -509,21 +569,66 @@ namespace X3Control
                     br.InterpolationColors = blend;
                     g.FillPath(br, body);
                 }
+                {
+                    Region old = g.Clip;
+                    g.SetClip(body, CombineMode.Intersect);
+                    // brushed-metal sheen down the left of the shell
+                    using (var path = new GraphicsPath())
+                    {
+                        path.AddEllipse(R(8, 0, 40, 150));
+                        using (var br = new PathGradientBrush(path) { CenterPoint = P(26, 60), CenterColor = Color.FromArgb(90, 255, 255, 255), SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) } })
+                            g.FillPath(br, path);
+                    }
+                    // the shell curves away at its edges
+                    using (var pen = new Pen(Color.FromArgb(55, 20, 22, 26), 7f * s)) g.DrawPath(pen, body);
+                    using (var pen = new Pen(Color.FromArgb(40, 20, 22, 26), 3f * s)) g.DrawPath(pen, body);
+                    g.Clip = old;
+                }
 
                 // the inside, seen through the holes
                 using (var dark = new SolidBrush(Color.FromArgb(14, 15, 17))) g.FillPath(dark, holes);
                 if (LedOn)
                 {
                     Region old = g.Clip;
-                    g.SetClip(holes, CombineMode.Intersect);
-                    Glow(g, 50, 118, 46, 235);
-                    Glow(g, 50, 36, 52, 150);
-                    using (var pen = new Pen(Color.FromArgb(255, Lighter(Led)), 1.2f * s))
+                    foreach (Hole hole in HoleList())
+                    {
+                        Color c; float k;
+                        LightAt(hole.Y, out c, out k);
+                        g.SetClip(hole.Path, CombineMode.Replace);
+                        g.IntersectClip(old);
+                        // light source sits low in the shell; holes near it glow brighter
+                        float near = 1f - Math.Min(1f, Math.Abs(hole.Y - 118) / 110f) * 0.55f;
+                        Glow(g, c, hole.X, hole.Y + 4, hole.R * 1.6f, (int)(240 * k * near));
+                        hole.Path.Dispose();
+                    }
+                    g.Clip = old;
+                    Color sc; float sk;
+                    LightAt(116, out sc, out sk);
+                    using (var pen = new Pen(Color.FromArgb((int)(255 * Math.Max(0.15f, sk)), Lighter(sc)), 1.2f * s))
                         for (int i = 0; i < 4; i++) g.DrawLine(pen, P(43.5f + i * 4.3f, 112), P(43.5f + i * 4.3f, 121));
+                }
+                {
+                    // ribs of the inner frame, seen through the big holes
+                    Region old = g.Clip;
+                    g.SetClip(holes, CombineMode.Intersect);
+                    using (var rib = new Pen(Color.FromArgb(70, 0, 0, 0), 0.9f * s))
+                    using (var lit = new Pen(Color.FromArgb(28, 255, 255, 255), 0.5f * s))
+                        for (float x = 13; x < 90; x += 3.6f)
+                        {
+                            if (x > 41 && x < 59) continue; // the centre hole shows the LEDs instead
+                            g.DrawLine(rib, P(x, 60), P(x - 1.2f, 148));
+                            g.DrawLine(lit, P(x + 0.9f, 60), P(x - 0.3f, 148));
+                        }
+                    // inner shadow along every opening
+                    using (var pen = new Pen(Color.FromArgb(140, 0, 0, 0), 2.6f * s)) g.DrawPath(pen, holes);
                     g.Clip = old;
                 }
-                using (var pen = new Pen(Color.FromArgb(90, 0, 0, 0), 1.4f * s)) g.DrawPath(pen, holes);
-                using (var pen = new Pen(Color.FromArgb(70, 255, 255, 255), 0.6f * s)) g.DrawPath(pen, holes);
+                // light catching the lower lip of each opening
+                var keep = g.Save();
+                g.TranslateTransform(0, 0.7f * s);
+                using (var pen = new Pen(Color.FromArgb(110, 255, 255, 255), 0.7f * s)) g.DrawPath(pen, holes);
+                g.Restore(keep);
+                using (var pen = new Pen(Color.FromArgb(120, 40, 42, 46), 0.8f * s)) g.DrawPath(pen, holes);
 
                 // main buttons: seams, centre channel, wheel
                 using (var seam = new Pen(Color.FromArgb(60, 62, 66), 0.9f * s))
@@ -537,10 +642,19 @@ namespace X3Control
                 {
                     using (var br = new LinearGradientBrush(R(38, 3, 24, 50), Color.FromArgb(170, 173, 177), Color.FromArgb(130, 133, 138), 90f)) g.FillPath(br, strip);
                     using (var pen = new Pen(Color.FromArgb(70, 72, 76), 0.8f * s)) g.DrawPath(pen, strip);
+                    using (var pen = new Pen(Color.FromArgb(90, 255, 255, 255), 0.6f * s)) g.DrawLine(pen, P(39.2f, 10), P(39.2f, 44));
                 }
                 using (GraphicsPath wheel = T.Round(R(42.5f, 8, 15, 19), 3.5f * s))
                 {
-                    using (var br = new SolidBrush(Color.FromArgb(24, 25, 27))) g.FillPath(br, wheel);
+                    using (var br = new LinearGradientBrush(R(42.5f, 8, 15, 19), Color.FromArgb(14, 15, 16), Color.FromArgb(14, 15, 16), 90f))
+                    {
+                        br.InterpolationColors = new ColorBlend
+                        {
+                            Colors = new[] { Color.FromArgb(12, 12, 13), Color.FromArgb(46, 48, 52), Color.FromArgb(30, 31, 34), Color.FromArgb(10, 10, 11) },
+                            Positions = new[] { 0f, 0.38f, 0.62f, 1f }
+                        };
+                        g.FillPath(br, wheel);
+                    }
                     using (var pen = new Pen(Color.FromArgb(62, 64, 68), 0.8f * s))
                     {
                         for (int k = 0; k < 5; k++) { float yy = 10.5f + k * 3.4f; g.DrawLine(pen, P(45f, yy + 2.2f), P(50f, yy)); g.DrawLine(pen, P(50f, yy), P(55f, yy + 2.2f)); }
@@ -573,14 +687,33 @@ namespace X3Control
             }
         }
 
-        void Glow(Graphics g, float cx, float cy, float r, int alpha)
+        void Glow(Graphics g, Color c, float cx, float cy, float r, int alpha)
         {
+            alpha = Math.Max(0, Math.Min(255, alpha));
+            if (alpha == 0) return;
             using (var path = new GraphicsPath())
             {
                 path.AddEllipse(R(cx - r, cy - r * 1.2f, 2 * r, 2.4f * r));
-                using (var br = new PathGradientBrush(path) { CenterColor = Color.FromArgb(alpha, Led), SurroundColors = new[] { Color.FromArgb(0, Led) } })
+                using (var br = new PathGradientBrush(path) { CenterColor = Color.FromArgb(alpha, c), SurroundColors = new[] { Color.FromArgb(0, c) } })
                     g.FillPath(br, path);
             }
+        }
+
+        class Hole { public GraphicsPath Path; public float X, Y, R; }
+
+        // The same openings as Holes(), one by one, with their centre and size.
+        List<Hole> HoleList()
+        {
+            var l = new List<Hole>();
+            Action<float, float, float, float> pill = (x, y, w, h) => l.Add(new Hole { Path = Pill(x, y, w, h), X = x + w / 2, Y = y + h / 2, R = Math.Max(w, h) / 2 });
+            Action<float, float, float> circle = (cx, cy, r) => l.Add(new Hole { Path = Circle(cx, cy, r), X = cx, Y = cy, R = r });
+            pill(8, 28, 21, 6.5f); pill(8, 37, 21, 8); pill(71, 28, 21, 6.5f); pill(71, 37, 21, 8);
+            circle(50, 70, 11);
+            pill(12, 60, 19, 46); pill(69, 60, 19, 46);
+            pill(38.5f, 86, 23, 48);
+            pill(14, 112, 21, 34); pill(65, 112, 21, 34);
+            circle(29, 150, 4.5f); circle(71, 150, 4.5f);
+            return l;
         }
 
         // Highlights use the LED colour (white when the LED is off or dark).
@@ -592,7 +725,8 @@ namespace X3Control
         {
             using (var p = T.Round(r, 2 * s))
             {
-                using (var b = new SolidBrush(on ? HiColor : Color.FromArgb(58, 60, 64))) g.FillPath(b, p);
+                if (on) using (var b = new SolidBrush(HiColor)) g.FillPath(b, p);
+                else using (var b = new LinearGradientBrush(r, Color.FromArgb(34, 35, 38), Color.FromArgb(78, 80, 85), 0f)) g.FillPath(b, p);
                 if (on) Ring(g, p);
             }
         }

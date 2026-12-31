@@ -128,6 +128,8 @@ namespace X3Control
         bool checking;
 
         int battery = -1; bool charging, warnedLow, warnedCritical;
+        readonly System.Windows.Forms.Timer animTimer = new System.Windows.Forms.Timer { Interval = 33 };
+        readonly Stopwatch animClock = new Stopwatch();
 
         // full screen
         bool full;
@@ -171,6 +173,14 @@ namespace X3Control
             mouse.ConfigChanged += c => Post(() => OnConfig(c));
             mouse.BatteryChanged += (p, ch) => Post(() => { UpdateStatus(); CheckLowBattery(); });
             OnConnection();
+
+            animTimer.Tick += delegate
+            {
+                // only the drawing on screen is animated, and nothing while the window is hidden
+                if (!Visible || WindowState == FormWindowState.Minimized || page > 2) return;
+                arts[page].Time = (float)animClock.Elapsed.TotalSeconds;
+                arts[page].Invalidate();
+            };
 
             updTimer.Interval = 8000;
             updTimer.Tick += delegate { updTimer.Interval = 6 * 3600 * 1000; CheckUpdate(false); };
@@ -224,7 +234,7 @@ namespace X3Control
             x = (p.Width - w) / 2;
             y = T.S(28);
             h = p.Height - y - T.S(28);
-            L = Clamp((int)(w * 0.34), T.S(250), T.S(440));
+            L = Clamp((int)(w * 0.38), T.S(280), T.S(520));
             int gap = T.S(p.Width > T.S(1300) ? 72 : 48);
             rx = x + L + gap;
             R = w - L - gap;
@@ -242,7 +252,7 @@ namespace X3Control
 
         void LayoutArt(MouseArt art, Label2 big, Label2 sub, BatteryView b, int x, int y, int L, int h)
         {
-            int readout = b != null ? T.S(170) : T.S(110);
+            int readout = b != null ? T.S(150) : T.S(100);
             Place(art, x, y, L, h - readout);
             int ry = y + h - readout + T.S(10);
             Place(big, x, ry, L, T.S(big.Font.Size > 30 ? 64 : 44));
@@ -555,8 +565,36 @@ namespace X3Control
         {
             MouseConfig c = mouse.Config;
             Color led = c != null ? T.Led(c.Colors[c.Index]) : T.Dim;
-            bool lit = c != null && !(c.Light < 8 && FxName(c.Light).Equals("Off", StringComparison.OrdinalIgnoreCase));
-            foreach (MouseArt a in arts) { a.Led = led; a.LedOn = lit; a.Invalidate(); }
+            bool lit = c != null;
+            MouseArt.Fx fx = MouseArt.Fx.Static;
+            if (c != null && c.Light < 8) lit = !EffectFor(c.Light, out fx);
+            foreach (MouseArt a in arts) { a.Led = led; a.LedOn = lit; a.Effect = fx; a.Invalidate(); }
+            bool anim = lit && fx != MouseArt.Fx.Static;
+            if (anim && !animTimer.Enabled) { animClock.Restart(); animTimer.Start(); }
+            else if (!anim && animTimer.Enabled) animTimer.Stop();
+        }
+
+        // What the drawing should play for an effect: from the name you gave it if it says,
+        // otherwise from the effect's number. Returns true when the effect is "Off".
+        bool EffectFor(int i, out MouseArt.Fx fx)
+        {
+            string n = FxName(i).ToLowerInvariant();
+            fx = MouseArt.Fx.Static;
+            if (n.Contains("off") || n.Contains("dark")) return true;
+            if (n.Contains("wave") || n.Contains("rainbow") || n.Contains("spectrum") || n.Contains("flow")) fx = MouseArt.Fx.Wave;
+            else if (n.Contains("neon")) fx = MouseArt.Fx.Neon;
+            else if (n.Contains("cycle") || n.Contains("cycling")) fx = MouseArt.Fx.Cycle;
+            else if (n.Contains("yoyo") || n.Contains("yo-yo") || n.Contains("bounce")) fx = MouseArt.Fx.YoYo;
+            else if (n.Contains("flash") || n.Contains("blink")) fx = MouseArt.Fx.Flash;
+            else if (n.Contains("breath") || n.Contains("pulse") || n.Contains("fade")) fx = MouseArt.Fx.Breathing;
+            else if (n.Contains("static") || n.Contains("solid") || n.Contains("steady")) fx = MouseArt.Fx.Static;
+            else
+            {
+                MouseArt.Fx[] byNumber = { MouseArt.Fx.Wave, MouseArt.Fx.Neon, MouseArt.Fx.Cycle, MouseArt.Fx.YoYo, MouseArt.Fx.Flash, MouseArt.Fx.Breathing, MouseArt.Fx.Static, MouseArt.Fx.Static };
+                if (i == 6 && FxName(i) == FxDefault[6]) return true;
+                fx = byNumber[i];
+            }
+            return false;
         }
 
         // ------------------------------------------------------------ buttons page
