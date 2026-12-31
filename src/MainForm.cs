@@ -189,7 +189,7 @@ namespace X3Control
         {
             Native.DarkTitle(Handle);
             base.OnHandleCreated(e);
-            BeginInvoke(new Action(OnConnection)); // catch up on anything the mouse thread reported before the window existed
+            BeginInvoke(new Action(() => { DoLayout(); OnConnection(); })); // catch up on anything the mouse thread reported before the window existed
         }
 
         static void Place(Control c, int x, int y, int w, int h) { c.Bounds = new Rectangle(x, y, Math.Max(0, w), Math.Max(0, h)); }
@@ -278,13 +278,18 @@ namespace X3Control
         void LayoutTop()
         {
             int W = top.Width, h = top.Height;
-            Place(tabs, T.S(170), 0, T.S(430), h);
+            int tabsRight = T.S(170) + tabs.ContentWidth;
+            Place(tabs, T.S(170), 0, tabs.ContentWidth, h);
             int x = W - T.S(24) - T.S(36);
             Place(btnFull, x, (h - T.S(36)) / 2, T.S(36), T.S(36));
             if (battTop.Visible) { x -= T.S(16) + T.S(68); Place(battTop, x, (h - T.S(30)) / 2, T.S(68), T.S(30)); }
-            x -= T.S(14) + T.S(190);
-            Place(status, x, 0, T.S(190), h);
-            if (btnUpd.Visible) { x -= T.S(16) + T.S(150); Place(btnUpd, x, (h - T.S(32)) / 2, T.S(150), T.S(32)); }
+            // The update button always gets its space; the connection text gives way if the window is narrow.
+            int updW = btnUpd.Visible ? T.S(160) : 0;
+            int statusW = Math.Max(0, Math.Min(T.S(190), x - T.S(14) - updW - (updW > 0 ? T.S(16) : 0) - tabsRight - T.S(16)));
+            x -= T.S(14) + statusW;
+            Place(status, x, 0, statusW, h);
+            status.Visible = statusW >= T.S(110);
+            if (btnUpd.Visible) { x -= T.S(16) + updW; Place(btnUpd, Math.Max(tabsRight + T.S(8), x), (h - T.S(32)) / 2, updW, T.S(32)); btnUpd.BringToFront(); }
         }
 
         void ShowPage(int i)
@@ -700,7 +705,7 @@ namespace X3Control
             tAuto.Toggled += delegate { Settings.Set("autoUpdate", tAuto.Checked); };
             SetStatus(lblUpdStatus, "You're on version " + Updater.CurrentText + ".", T.Mute);
             btnNotes.Click += delegate { Open("https://github.com/" + Updater.Repo + "/releases"); };
-            btnCheck.Click += delegate { CheckUpdate(true); };
+            btnCheck.Click += delegate { if (btnUpd.Visible) InstallUpdate(); else CheckUpdate(true); };
             btnLog.Click += delegate { Open(Path.GetDirectoryName(Log.FilePath)); };
         }
 
@@ -714,9 +719,9 @@ namespace X3Control
             y += T.S(10); head(hdrUpdates); row(3); row(4);
             y += T.S(10); head(hdrAbout); row(5);
             foreach (Toggle t in new[] { tStartup, tTray, tLowBatt, tAuto }) Place(t, 0, 0, w, rh);
-            Place(lblUpdStatus, 0, 0, w - T.S(250), rh);
-            Place(btnNotes, w - T.S(240), (rh - T.S(34)) / 2, T.S(116), T.S(34));
-            Place(btnCheck, w - T.S(116), (rh - T.S(34)) / 2, T.S(116), T.S(34));
+            Place(lblUpdStatus, 0, 0, w - T.S(300), rh);
+            Place(btnNotes, w - T.S(290), (rh - T.S(34)) / 2, T.S(116), T.S(34));
+            Place(btnCheck, w - T.S(164), (rh - T.S(34)) / 2, T.S(164), T.S(34));
             Place(lblAbout, 0, 0, w - T.S(170), rh);
             Place(btnLog, w - T.S(148), (rh - T.S(34)) / 2, T.S(148), T.S(34));
         }
@@ -753,12 +758,18 @@ namespace X3Control
             });
         }
 
-        void ShowUpdateButton(string text) { btnUpd.Text = text; btnUpd.Visible = true; btnUpd.Enabled = true; LayoutTop(); }
+        void ShowUpdateButton(string text)
+        {
+            btnUpd.Text = text; btnUpd.Visible = true; btnUpd.Enabled = true;
+            btnCheck.Text = text; btnCheck.Primary = true; btnCheck.Enabled = true; btnCheck.Invalidate();
+            LayoutTop();
+            LayoutPage(3);
+        }
 
         void InstallUpdate()
         {
             if (Updater.Ready != null) { ApplyUpdate(false); return; }
-            btnUpd.Enabled = false; btnUpd.Text = "Downloading...";
+            btnUpd.Enabled = btnCheck.Enabled = false; btnUpd.Text = btnCheck.Text = "Downloading...";
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 Updater.Result r = Updater.Check(true);

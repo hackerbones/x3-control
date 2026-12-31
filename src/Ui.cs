@@ -350,6 +350,15 @@ namespace X3Control
             }
             return Rectangle.Empty;
         }
+        // Width the tabs actually need.
+        public int ContentWidth
+        {
+            get
+            {
+                if (!IsHandleCreated) return T.S(400);
+                using (var g = CreateGraphics()) { Rectangle r = Cell(Items.Length - 1, g); return r.Right; }
+            }
+        }
         int At(Point p) { using (var g = CreateGraphics()) for (int i = 0; i < Items.Length; i++) if (Cell(i, g).Contains(p)) return i; return -1; }
         protected override void OnMouseMove(MouseEventArgs e) { int h = At(e.Location); if (h != hot) { hot = h; Invalidate(); } }
         protected override void OnMouseLeave(EventArgs e) { hot = -1; base.OnMouseLeave(e); }

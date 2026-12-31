@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.3.1
+
+- Fix: the "Restart to update" button was hidden behind the tabs in 3.2.0 and 3.3.0. It now always shows in the top bar, and the Check now button on the Settings page turns into it when an update is ready.
+
 ## 3.3.0
 
 - The mouse drawing now looks like the real T-WOLF X3: silver perforated shell, slotted main buttons, centre wheel channel, side buttons, and the LEDs glowing through the holes in the active DPI stage's colour.
