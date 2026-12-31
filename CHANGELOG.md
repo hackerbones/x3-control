@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0
+
+- New look: graphite and warm white, Bahnschrift numbers, hairlines instead of boxes, and a drawing of the X3 that lights up in the colour of your active DPI stage.
+- Tabs across the top, with the connection and battery always visible.
+- The window can be resized and maximized, and goes full screen with F11 or the button at the top right (Esc leaves full screen). It remembers its size.
+- Hovering a button on the Buttons page highlights it on the mouse drawing.
+
 ## 3.1.2
 
 - Fix: the battery level now shows. The mouse answered before the window was ready, so the first reading was lost, and a battery that stays at the same level (like 100%) never sent another one.

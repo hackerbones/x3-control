@@ -13,6 +13,7 @@ It's not code-signed yet, so the first time Windows SmartScreen may warn you: cl
 - **Lighting**: 8 effects (right-click to rename one) and the colour of the current DPI stage.
 - **Buttons**: remap middle, back and forward to a key, a click, media keys or a slow "sniper" mode, per profile (Default, Gaming, Work). Remaps run while the app is in the tray.
 - **Battery**: battery level and charging state on the Mouse page, in the sidebar and in the tray, with a low-battery notification.
+- **Window**: resizable, and full screen with F11 or the button at the top right (Esc to leave).
 - **Tray**: switch DPI stage or profile from the tray icon. Minimize goes to the taskbar; closing keeps it running in the tray.
 - **Updates**: checks this repo's releases every few hours, downloads the new exe, verifies its SHA-256, and swaps it in when the window is closed.
 

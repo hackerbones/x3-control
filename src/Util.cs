@@ -88,6 +88,9 @@ namespace X3Control
         public static bool Get(string k, bool def) { string v = Get(k, (string)null); return v == null ? def : v == "1"; }
         public static int Get(string k, int def) { int n; return int.TryParse(Get(k, (string)null), out n) ? n : def; }
         public static void Set(string k, string v) { map[k] = v ?? ""; Save(); }
+        // Change without writing the file now (saved on exit or with the next Set).
+        public static void SetQuiet(string k, int v) { map[k] = v.ToString(); }
+        public static void SetQuiet(string k, bool v) { map[k] = v ? "1" : "0"; }
         public static void Set(string k, bool v) { Set(k, v ? "1" : "0"); }
         public static void Set(string k, int v) { Set(k, v.ToString()); }
     }

@@ -8,23 +8,45 @@ using System.Windows.Forms;
 
 namespace X3Control
 {
-    class NavItem : Base
+    // DPI stage number with the stage's LED colour; white pill when it's the active stage.
+    class StageChip : Base
     {
+        public int Number;
+        public Color Led = T.Dim;
         public bool Selected;
-        public NavItem(string text) { Text = text; Cursor = Cursors.Hand; }
+        public StageChip() { Cursor = Cursors.Hand; }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; T.Smooth(g);
-            if (Selected || hover)
-                using (var p = T.Round(new RectangleF(0, 0, Width - 1, Height - 1), T.Sf(8))) using (var b = new SolidBrush(Selected ? T.Card : T.Hover)) g.FillPath(b, p);
-            if (Selected) using (var b = new SolidBrush(T.Acc)) g.FillRectangle(b, 0, T.S(9), T.S(3), Height - T.S(18));
-            T.Text(g, Text, T.F(10f, Selected), Selected ? T.Ink : T.Mute, new Rectangle(T.S(16), 0, Width - T.S(20), Height));
+            bool on = Selected && Enabled;
+            if (on) T.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Height / 2f, T.Ink, Color.Empty);
+            else if (hover && Enabled) T.Fill(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Height / 2f, T.Hover, Color.Empty);
+            float d = T.Sf(7);
+            using (var b = new SolidBrush(Enabled ? Led : T.Raised)) g.FillEllipse(b, T.Sf(11), (Height - d) / 2f, d, d);
+            T.Text(g, Number.ToString(), T.D(12f, 2), on ? T.Bg : Enabled ? T.Ink : T.Dim, new Rectangle(T.S(22), 0, Width - T.S(28), Height), TextFormatFlags.HorizontalCenter);
+        }
+    }
+
+    // Connection line in the top bar: a dot and a few words.
+    class StatusText : Base
+    {
+        public bool On;
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; T.Smooth(g);
+            Size sz = TextRenderer.MeasureText(g, Text, T.F(9.5f), Size.Empty, TextFormatFlags.NoPadding);
+            int x = Width - sz.Width;
+            float d = T.Sf(7);
+            using (var b = new SolidBrush(On ? T.Good : T.Dim)) g.FillEllipse(b, x - T.Sf(14), (Height - d) / 2f, d, d);
+            T.Text(g, Text, T.F(9.5f), On ? T.Ink : T.Mute, new Rectangle(x, 0, sz.Width + 2, Height));
         }
     }
 
     class MainForm : Form
     {
         static readonly string[] FxDefault = { "Wave", "Neon", "Color cycle", "YoYo", "Single flash", "Breathing", "Off", "Effect 8" };
+        static readonly string[] BtnNames = { "Middle", "Back", "Forward" };
+        static readonly string[] BtnSubs = { "Wheel click", "Rear side button", "Front side button" };
         static readonly Color[] Palette =
         {
             Color.FromArgb(255, 0, 0), Color.FromArgb(255, 90, 0), Color.FromArgb(255, 200, 0), Color.FromArgb(0, 255, 0), Color.FromArgb(0, 255, 200),
@@ -34,48 +56,74 @@ namespace X3Control
         readonly MouseService mouse = new MouseService();
         readonly NotifyIcon tray = new NotifyIcon();
         readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
-        readonly Panel side = new Panel(), content = new Panel();
-        readonly NavItem[] nav = new NavItem[4];
+        readonly Panel top = new Panel();
+        readonly TabBar tabs = new TabBar { Items = new[] { "Mouse", "Lighting", "Buttons", "Settings" } };
         readonly Panel[] pages = new Panel[4];
+        readonly MouseArt[] arts = new MouseArt[3];
         bool startHidden, reallyExit, loading;
+        int page;
 
-        // sidebar status
-        readonly Label2 lblConn = new Label2("", T.F(9.5f, true), T.Ink), lblConn2 = new Label2("", T.F(8.5f), T.Mute);
-        readonly Base dot = new Base();
-        readonly Panel updBox = new Panel();
-        readonly Label2 lblUpd = new Label2("", T.F(8.5f), T.Ink);
-        readonly FlatButton btnUpd = new FlatButton { Text = "Restart", Primary = true };
+        // top bar
+        readonly StatusText status = new StatusText();
+        readonly BatteryView battTop = new BatteryView { Compact = true };
+        readonly FullButton btnFull = new FullButton();
+        readonly FlatButton btnUpd = new FlatButton { Text = "Restart to update", Primary = true };
 
         // mouse page
-        readonly FlatButton[] stageBtn = new FlatButton[6];
+        readonly Label2 hdrStages = new Label2("DPI stages", T.D(13f, 2), T.Ink), lblInUse = new Label2("In use", T.F(9f), T.Mute);
+        readonly Stepper stepCount = new Stepper();
+        readonly Row[] stageRow = new Row[6];
+        readonly StageChip[] stageChip = new StageChip[6];
         readonly Slider[] stageSl = new Slider[6];
         readonly Label2[] stageVal = new Label2[6];
-        readonly Seg segCount = new Seg { Items = new[] { "1", "2", "3", "4", "5", "6" } };
+        readonly Row pollRow = new Row();
+        readonly Label2 hdrPoll = new Label2("Polling rate", T.D(13f, 2), T.Ink), lblPollHint = new Label2("1000 Hz is best for games", T.F(9f), T.Mute);
         readonly Seg segRate = new Seg { Items = new[] { "125 Hz", "250 Hz", "500 Hz", "1000 Hz" } };
         readonly FlatButton btnSave = new FlatButton { Text = "Save to mouse", Primary = true }, btnUndo = new FlatButton { Text = "Undo" };
-        readonly Label2 lblMouseStatus = new Label2("", T.F(9f), T.Mute), lblMouseSub = new Label2("", T.F(9.5f), T.Mute);
+        readonly Label2 lblMouseStatus = new Label2("", T.F(9.5f), T.Mute);
+        readonly Label2 lblDpiBig = new Label2("--", T.D(40f, 2), T.Ink), lblDpiSub = new Label2("", T.F(9.5f), T.Mute);
+        readonly BatteryView batt = new BatteryView();
         int[] eDpi = new int[6];
         int eCount, eIndex, eRate;
         bool dirty;
 
         // lighting page
+        readonly Label2 hdrFx = new Label2("Effect", T.D(13f, 2), T.Ink), lblFxHint = new Label2("Right-click a name to rename it", T.F(9f), T.Mute);
         readonly FlatButton[] fxBtn = new FlatButton[8];
+        readonly Row colorRow = new Row();
+        readonly Label2 hdrColor = new Label2("Colour", T.D(13f, 2), T.Ink);
         readonly Swatch[] sw = new Swatch[11];
-        readonly Card colorCard = new Card();
-        readonly Label2 lblLightStatus = new Label2("", T.F(9f), T.Mute);
+        readonly Label2 lblLightStatus = new Label2("", T.F(9.5f), T.Mute);
+        readonly Label2 lblFxBig = new Label2("", T.D(24f, 2), T.Ink), lblFxSub = new Label2("", T.F(9.5f), T.Mute);
 
         // buttons page
+        readonly Label2 hdrProfile = new Label2("Profile", T.D(13f, 2), T.Ink);
         readonly Seg segProfile = new Seg { Items = Remap.ProfileNames };
+        readonly Row[] btnRow = new Row[3];
+        readonly Label2[] btnName = new Label2[3], btnSub = new Label2[3];
         readonly DarkCombo[] actBox = new DarkCombo[3];
         readonly KeyBox[] keyBox = new KeyBox[3];
+        readonly Label2 lblTip = new Label2("For Fortnite, binding the side buttons in Fortnite's own keybinds is the most reliable.", T.F(9f), T.Mute);
+        readonly Label2 lblBtnBig = new Label2("", T.D(24f, 2), T.Ink), lblBtnSub = new Label2("Remaps work while X3 Control runs in the tray. Left, right and DPI keep their jobs.", T.F(9.5f), T.Mute);
 
         // settings page
+        readonly Label2 hdrGeneral = new Label2("General", T.D(13f, 2), T.Ink), hdrUpdates = new Label2("Updates", T.D(13f, 2), T.Ink), hdrAbout = new Label2("About", T.D(13f, 2), T.Ink);
         readonly Toggle tStartup = new Toggle { Text = "Start with Windows", Hint = "Starts quietly in the tray so your remaps work straight away." };
         readonly Toggle tTray = new Toggle { Text = "Keep running in the tray when I close the window", Hint = "Minimize always sends it to the taskbar." };
+        readonly Toggle tLowBatt = new Toggle { Text = "Warn me when the battery is low", Hint = "Shows a notification at 15% and again at 5%." };
         readonly Toggle tAuto = new Toggle { Text = "Install updates automatically", Hint = "Checks GitHub every few hours. Updates install when the window is closed." };
-        readonly Label2 lblUpdStatus = new Label2("", T.F(9f), T.Mute), lblAbout = new Label2("", T.F(9f), T.Mute);
+        readonly Row[] setRow = new Row[6];
+        readonly Label2 lblUpdStatus = new Label2("", T.F(9.5f), T.Mute), lblAbout = new Label2("", T.F(9.5f), T.Mute);
+        readonly FlatButton btnNotes = new FlatButton { Text = "Release notes" }, btnCheck = new FlatButton { Text = "Check now" }, btnLog = new FlatButton { Text = "Open log folder" };
         readonly System.Windows.Forms.Timer updTimer = new System.Windows.Forms.Timer();
         bool checking;
+
+        int battery = -1; bool charging, warnedLow, warnedCritical;
+
+        // full screen
+        bool full;
+        FormWindowState preFullState;
+        Rectangle preFullBounds;
 
         public MainForm(bool hidden)
         {
@@ -84,48 +132,40 @@ namespace X3Control
             AutoScaleMode = AutoScaleMode.None;
             Text = "X3 Control";
             BackColor = T.Bg; ForeColor = T.Ink; Font = T.F(9.5f);
-            ClientSize = new Size(T.S(780), T.S(548));
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            MinimumSize = SizeFromClientSize(new Size(T.S(900), T.S(600)));
+            ClientSize = new Size(Math.Max(T.S(900), Settings.Get("win.w", T.S(1000))), Math.Max(T.S(600), Settings.Get("win.h", T.S(640))));
             StartPosition = FormStartPosition.CenterScreen;
+            if (Settings.Get("win.max", false)) WindowState = FormWindowState.Maximized;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             DoubleBuffered = true;
 
-            BuildSide();
+            BuildTop();
+            for (int i = 0; i < 4; i++)
+            {
+                int n = i;
+                pages[i] = new Panel { BackColor = T.Bg, Visible = false };
+                pages[i].Resize += delegate { LayoutPage(n); };
+                Controls.Add(pages[i]);
+                if (i < 3) { arts[i] = new MouseArt { Highlight = i == 2 ? 3 : -1 }; pages[i].Controls.Add(arts[i]); }
+            }
             BuildMousePage();
             BuildLightPage();
             BuildButtonsPage();
             BuildSettingsPage();
             BuildTray();
+            DoLayout();
             ShowPage(Math.Max(0, Math.Min(3, Settings.Get("page", 0))));
 
             mouse.ConnectionChanged += c => Post(OnConnection);
             mouse.ConfigChanged += c => Post(() => OnConfig(c));
-            mouse.BatteryChanged += (p, ch) => Post(() => { battery = p; charging = ch; UpdateStatus(); CheckLowBattery(); });
+            mouse.BatteryChanged += (p, ch) => Post(() => { UpdateStatus(); CheckLowBattery(); });
             OnConnection();
 
             updTimer.Interval = 8000;
             updTimer.Tick += delegate { updTimer.Interval = 6 * 3600 * 1000; CheckUpdate(false); };
             updTimer.Start();
-        }
-
-        int battery = -1; bool charging, warnedLow, warnedCritical;
-        readonly BatteryView batt = new BatteryView(), battSide = new BatteryView();
-        readonly Toggle tLowBatt = new Toggle { Text = "Warn me when the battery is low", Hint = "Shows a notification at 15% and again at 5%." };
-
-        void CheckLowBattery()
-        {
-            if (battery < 0) return;
-            if (charging || battery > 25) { warnedLow = warnedCritical = false; return; }
-            if (!tLowBatt.Checked) return;
-            if (battery <= 5 && !warnedCritical) { warnedCritical = warnedLow = true; Warn("Mouse battery at " + battery + "%", "Plug in the cable now - the X3 is about to turn off."); }
-            else if (battery <= 15 && !warnedLow) { warnedLow = true; Warn("Mouse battery low: " + battery + "%", "Plug in the cable soon to charge your X3."); }
-        }
-
-        void Warn(string title, string text)
-        {
-            Log.W("Low battery warning: " + battery + "%");
-            tray.ShowBalloonTip(6000, title, text, ToolTipIcon.Warning);
         }
 
         void Post(Action a) { try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch { } }
@@ -143,100 +183,203 @@ namespace X3Control
             BeginInvoke(new Action(OnConnection)); // catch up on anything the mouse thread reported before the window existed
         }
 
-        static T2 Add<T2>(Control parent, T2 c, int x, int y, int w, int h) where T2 : Control
+        static void Place(Control c, int x, int y, int w, int h) { c.Bounds = new Rectangle(x, y, Math.Max(0, w), Math.Max(0, h)); }
+        static int Clamp(int v, int lo, int hi) { return Math.Max(lo, Math.Min(hi, v)); }
+
+        // ------------------------------------------------------------ layout
+        protected override void OnResize(EventArgs e)
         {
-            c.Bounds = new Rectangle(T.S(x), T.S(y), T.S(w), T.S(h));
-            parent.Controls.Add(c);
-            return c;
+            base.OnResize(e);
+            DoLayout();
+            if (!full && WindowState != FormWindowState.Minimized && IsHandleCreated)
+            {
+                if (WindowState == FormWindowState.Normal) { Settings.SetQuiet("win.w", ClientSize.Width); Settings.SetQuiet("win.h", ClientSize.Height); }
+                Settings.SetQuiet("win.max", WindowState == FormWindowState.Maximized);
+            }
         }
 
-        // ------------------------------------------------------------ sidebar
-        void BuildSide()
+        void DoLayout()
         {
-            side.Bounds = new Rectangle(0, 0, T.S(184), ClientSize.Height);
-            side.BackColor = T.Side;
-            side.Paint += (s, e) =>
+            if (top == null || pages[0] == null) return;
+            int W = ClientSize.Width, H = ClientSize.Height, th = T.S(64);
+            Place(top, 0, 0, W, th);
+            foreach (Panel p in pages) Place(p, 0, th, W, H - th);
+            LayoutTop();
+        }
+
+        // Content box and the two columns every page uses.
+        void Cols(Panel p, out int x, out int y, out int w, out int h, out int L, out int rx, out int R)
+        {
+            int pad = T.S(p.Width > T.S(1300) ? 56 : 36);
+            w = Math.Min(p.Width - 2 * pad, T.S(1240));
+            x = (p.Width - w) / 2;
+            y = T.S(28);
+            h = p.Height - y - T.S(28);
+            L = Clamp((int)(w * 0.34), T.S(250), T.S(440));
+            int gap = T.S(p.Width > T.S(1300) ? 72 : 48);
+            rx = x + L + gap;
+            R = w - L - gap;
+        }
+
+        void LayoutPage(int i)
+        {
+            Panel p = pages[i];
+            if (p.Width <= 0 || p.Height <= 0) return;
+            p.SuspendLayout();
+            if (i == 0) LayoutMouse(p); else if (i == 1) LayoutLight(p); else if (i == 2) LayoutButtons(p); else LayoutSettings(p);
+            p.ResumeLayout();
+            p.Invalidate(true);
+        }
+
+        void LayoutArt(MouseArt art, Label2 big, Label2 sub, BatteryView b, int x, int y, int L, int h)
+        {
+            int readout = b != null ? T.S(170) : T.S(110);
+            Place(art, x, y, L, h - readout);
+            int ry = y + h - readout + T.S(10);
+            Place(big, x, ry, L, T.S(big.Font.Size > 30 ? 64 : 44));
+            ry += big.Height;
+            Place(sub, x, ry, L, T.S(24));
+            if (b != null) Place(b, x + (L - T.S(150)) / 2, ry + T.S(36), T.S(150), T.S(50));
+        }
+
+        // ------------------------------------------------------------ top bar
+        void BuildTop()
+        {
+            top.BackColor = T.Bg;
+            top.Paint += (s, e) =>
             {
                 var g = e.Graphics; T.Smooth(g);
-                float x = T.Sf(22), y = T.Sf(24), w = T.Sf(18), h = T.Sf(26);
-                using (var b = new SolidBrush(Color.FromArgb(70, 76, 90))) using (var p = T.Round(new RectangleF(x, y, w, h), w / 2)) g.FillPath(b, p);
-                using (var b = new SolidBrush(T.Acc)) g.FillRectangle(b, x + w / 2 - T.Sf(1.5f), y + T.Sf(4), T.Sf(3), T.Sf(7));
-                T.Text(g, "X3 Control", T.F(12f, true), T.Ink, new Rectangle(T.S(50), T.S(22), T.S(130), T.S(30)));
-                using (var pen = new Pen(T.Line)) g.DrawLine(pen, side.Width - 1, 0, side.Width - 1, side.Height);
+                Size a = TextRenderer.MeasureText(g, "X3", T.D(17f, 2), Size.Empty, TextFormatFlags.NoPadding);
+                T.Text(g, "X3", T.D(17f, 2), T.Ink, new Rectangle(T.S(28), 0, a.Width + 2, top.Height));
+                T.Text(g, "Control", T.D(17f, 0), T.Mute, new Rectangle(T.S(28) + a.Width + T.S(6), 0, T.S(120), top.Height));
+                using (var pen = new Pen(T.Line)) g.DrawLine(pen, 0, top.Height - 1, top.Width, top.Height - 1);
             };
-            Controls.Add(side);
-            string[] names = { "Mouse", "Lighting", "Buttons", "Settings" };
-            for (int i = 0; i < 4; i++)
-            {
-                int n = i;
-                nav[i] = Add(side, new NavItem(names[i]), 12, 76 + i * 42, 160, 38);
-                nav[i].Click += delegate { ShowPage(n); };
-            }
-            dot.Paint += (s, e) => { T.Smooth(e.Graphics); using (var b = new SolidBrush(mouse.Connected ? T.Ok : T.Mute)) e.Graphics.FillEllipse(b, 1, 1, dot.Width - 3, dot.Height - 3); };
-            Add(side, battSide, 20, 420, 156, 40);
-            Add(side, dot, 20, 474, 10, 10);
-            Add(side, lblConn, 36, 466, 140, 24);
-            Add(side, lblConn2, 20, 490, 156, 40);
-
-            updBox.BackColor = T.Side;
-            updBox.Visible = false;
-            Add(side, updBox, 12, 326, 160, 82);
-            updBox.Paint += (s, e) =>
-            {
-                T.Smooth(e.Graphics);
-                using (var p = T.Round(new RectangleF(0.5f, 0.5f, updBox.Width - 1.5f, updBox.Height - 1.5f), T.Sf(10))) using (var b = new SolidBrush(T.Card)) using (var pen = new Pen(T.Acc))
-                { e.Graphics.FillPath(b, p); e.Graphics.DrawPath(pen, p); }
-            };
-            Add(updBox, lblUpd, 12, 8, 140, 34);
-            Add(updBox, btnUpd, 12, 44, 136, 30);
+            Controls.Add(top);
+            top.Controls.Add(tabs);
+            tabs.Picked += i => ShowPage(i);
+            top.Controls.Add(status);
+            top.Controls.Add(battTop);
+            top.Controls.Add(btnFull);
+            top.Controls.Add(btnUpd);
+            btnUpd.Visible = false;
             btnUpd.Click += delegate { InstallUpdate(); };
+            btnFull.Click += delegate { ToggleFull(); };
+        }
+
+        void LayoutTop()
+        {
+            int W = top.Width, h = top.Height;
+            Place(tabs, T.S(170), 0, T.S(430), h);
+            int x = W - T.S(24) - T.S(36);
+            Place(btnFull, x, (h - T.S(36)) / 2, T.S(36), T.S(36));
+            if (battTop.Visible) { x -= T.S(16) + T.S(68); Place(battTop, x, (h - T.S(30)) / 2, T.S(68), T.S(30)); }
+            x -= T.S(14) + T.S(190);
+            Place(status, x, 0, T.S(190), h);
+            if (btnUpd.Visible) { x -= T.S(16) + T.S(150); Place(btnUpd, x, (h - T.S(32)) / 2, T.S(150), T.S(32)); }
         }
 
         void ShowPage(int i)
         {
-            for (int k = 0; k < 4; k++) { nav[k].Selected = k == i; nav[k].Invalidate(); if (pages[k] != null) pages[k].Visible = k == i; }
+            page = i;
+            tabs.Selected = i;
+            for (int k = 0; k < 4; k++) pages[k].Visible = k == i;
+            LayoutPage(i);
             Settings.Set("page", i);
         }
 
-        Panel NewPage(int i, string title, Label2 sub)
+        // ------------------------------------------------------------ full screen
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            var p = new Panel { Bounds = new Rectangle(T.S(184), 0, ClientSize.Width - T.S(184), ClientSize.Height), BackColor = T.Bg, Visible = false };
-            Controls.Add(p);
-            Add(p, new Label2(title, T.F(16f, true), T.Ink), 24, 18, 400, 34);
-            if (sub != null) Add(p, sub, 24, 52, i == 0 ? 380 : 548, 22);
-            pages[i] = p;
-            return p;
+            if (!(ActiveControl is KeyBox))
+            {
+                if (keyData == Keys.F11) { ToggleFull(); return true; }
+                if (keyData == Keys.Escape && full) { ToggleFull(); return true; }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        void ToggleFull()
+        {
+            SuspendLayout();
+            if (!full)
+            {
+                preFullState = WindowState;
+                preFullBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                full = true;
+                WindowState = FormWindowState.Normal;
+                FormBorderStyle = FormBorderStyle.None;
+                Bounds = Screen.FromControl(this).Bounds;
+            }
+            else
+            {
+                full = false;
+                FormBorderStyle = FormBorderStyle.Sizable;
+                Bounds = preFullBounds;
+                WindowState = preFullState;
+            }
+            btnFull.Full = full;
+            btnFull.Invalidate();
+            ResumeLayout();
+            DoLayout();
         }
 
         // ------------------------------------------------------------ mouse page
         void BuildMousePage()
         {
-            Panel p = NewPage(0, "Mouse", lblMouseSub);
-            Add(p, batt, 412, 20, 160, 52);
-            var card = Add(p, new Card { Title = "DPI stages" }, 24, 84, 548, 300);
-            Add(card, new Label2("Click a number to make that stage active", T.F(8.5f), T.Mute), 260, 14, 270, 22).TextAlign = ContentAlignment.MiddleRight;
+            Panel p = pages[0];
+            p.Controls.AddRange(new Control[] { lblDpiBig, lblDpiSub, batt, hdrStages, lblInUse, stepCount, pollRow, lblMouseStatus, btnUndo, btnSave });
+            lblDpiBig.TextAlign = lblDpiSub.TextAlign = ContentAlignment.MiddleCenter;
+            lblInUse.TextAlign = ContentAlignment.MiddleRight;
+            stepCount.Changed += delegate { eCount = stepCount.Value; if (eIndex >= eCount) eIndex = eCount - 1; MarkDirty(); };
             for (int k = 0; k < 6; k++)
             {
                 int n = k;
-                stageBtn[k] = Add(card, new FlatButton { Text = (k + 1).ToString() }, 18, 46 + k * 34, 30, 28);
-                stageBtn[k].Click += delegate { if (n < eCount) { eIndex = n; MarkDirty(); } };
-                stageSl[k] = Add(card, new Slider { Min = 100, Max = 12000, Step = 50 }, 58, 47 + k * 34, 370, 26);
-                stageSl[k].Changed += delegate { eDpi[n] = stageSl[n].Value; stageVal[n].Text = eDpi[n] + " DPI"; MarkDirty(); };
-                stageVal[k] = Add(card, new Label2("", T.F(9.5f, true), T.Ink), 438, 46 + k * 34, 92, 28);
-                stageVal[k].TextAlign = ContentAlignment.MiddleRight;
+                stageRow[k] = new Row();
+                p.Controls.Add(stageRow[k]);
+                stageChip[k] = new StageChip { Number = k + 1 };
+                stageChip[k].Click += delegate { if (n < eCount) { eIndex = n; MarkDirty(); } };
+                stageSl[k] = new Slider { Min = 100, Max = 12000, Step = 50 };
+                stageSl[k].Changed += delegate { eDpi[n] = stageSl[n].Value; stageVal[n].Text = eDpi[n].ToString(); MarkDirty(); };
+                stageVal[k] = new Label2("", T.D(15f, 1), T.Ink) { TextAlign = ContentAlignment.MiddleRight };
+                stageRow[k].Controls.AddRange(new Control[] { stageChip[k], stageSl[k], stageVal[k] });
             }
-            Add(card, new Label2("Stages in use", T.F(9f), T.Mute), 18, 254, 110, 30);
-            Add(card, segCount, 130, 254, 300, 30);
-            segCount.Picked += i => { eCount = i + 1; if (eIndex >= eCount) eIndex = eCount - 1; MarkDirty(); };
-
-            var card2 = Add(p, new Card { Title = "Polling rate" }, 24, 394, 548, 86);
-            Add(card2, segRate, 18, 42, 412, 30);
-            Add(card2, new Label2("1000 Hz is best for games", T.F(8.5f), T.Mute), 380, 14, 150, 22).TextAlign = ContentAlignment.MiddleRight;
+            pollRow.Controls.AddRange(new Control[] { hdrPoll, lblPollHint, segRate });
+            lblPollHint.TextAlign = ContentAlignment.MiddleRight;
             segRate.Picked += i => { eRate = i; MarkDirty(); };
+            btnUndo.Click += delegate { dirty = false; LoadEditor(mouse.Config); SetStatus(lblMouseStatus, "", T.Mute); };
+            btnSave.Click += delegate { SaveMouse(); };
+        }
 
-            Add(p, lblMouseStatus, 24, 496, 300, 34);
-            Add(p, btnUndo, 334, 496, 90, 34).Click += delegate { dirty = false; LoadEditor(mouse.Config); };
-            Add(p, btnSave, 432, 496, 140, 34).Click += delegate { SaveMouse(); };
+        void LayoutMouse(Panel p)
+        {
+            int x, y, w, h, L, rx, R;
+            Cols(p, out x, out y, out w, out h, out L, out rx, out R);
+            LayoutArt(arts[0], lblDpiBig, lblDpiSub, batt, x, y, L, h);
+
+            Place(hdrStages, rx, y, T.S(200), T.S(36));
+            Place(stepCount, rx + R - T.S(112), y + T.S(1), T.S(112), T.S(34));
+            Place(lblInUse, rx + R - T.S(112) - T.S(80), y, T.S(70), T.S(36));
+
+            int footer = T.S(52), pollH = T.S(100);
+            int rowsTop = y + T.S(50), rowsBottom = y + h - footer - pollH - T.S(10);
+            int rowH = Clamp((rowsBottom - rowsTop) / 6, T.S(40), T.S(68));
+            for (int k = 0; k < 6; k++)
+            {
+                Place(stageRow[k], rx, rowsTop + k * rowH, R, rowH);
+                Place(stageChip[k], 0, (rowH - T.S(30)) / 2, T.S(50), T.S(30));
+                Place(stageSl[k], T.S(66), (rowH - T.S(28)) / 2, R - T.S(66) - T.S(110), T.S(28));
+                Place(stageVal[k], R - T.S(96), 0, T.S(96), rowH);
+            }
+            int py = rowsTop + 6 * rowH;
+            Place(pollRow, rx, py, R, pollH);
+            Place(hdrPoll, 0, T.S(14), T.S(200), T.S(30));
+            Place(lblPollHint, R - T.S(220), T.S(14), T.S(220), T.S(30));
+            Place(segRate, 0, T.S(52), R, T.S(40));
+
+            int fy = Math.Min(y + h - T.S(40), py + pollH + T.S(20));
+            Place(lblMouseStatus, rx, fy, R - T.S(250), T.S(40));
+            Place(btnUndo, rx + R - T.S(236), fy + T.S(2), T.S(96), T.S(36));
+            Place(btnSave, rx + R - T.S(132), fy + T.S(2), T.S(132), T.S(36));
         }
 
         void MarkDirty() { dirty = true; RefreshEditor(); }
@@ -245,23 +388,26 @@ namespace X3Control
         {
             if (c == null) { RefreshEditor(); return; }
             eDpi = (int[])c.Dpis.Clone(); eCount = c.Count; eIndex = c.Index; eRate = c.Rate;
-            for (int k = 0; k < 6; k++) if (eDpi[k] < 100 || eDpi[k] > 12000) eDpi[k] = Math.Max(100, Math.Min(12000, eDpi[k]));
+            for (int k = 0; k < 6; k++) eDpi[k] = Math.Max(100, Math.Min(12000, eDpi[k]));
             RefreshEditor();
         }
 
         void RefreshEditor()
         {
-            bool on = mouse.Connected && mouse.Config != null;
+            MouseConfig c = mouse.Config;
+            bool on = mouse.Connected && c != null;
             for (int k = 0; k < 6; k++)
             {
                 bool used = on && k < eCount;
-                stageBtn[k].Enabled = used; stageBtn[k].Selected = used && k == eIndex; stageBtn[k].Invalidate();
+                stageChip[k].Enabled = used; stageChip[k].Selected = used && k == eIndex;
+                stageChip[k].Led = on ? T.Led(c.Colors[k]) : T.Dim;
+                stageChip[k].Invalidate();
                 stageSl[k].Enabled = used; stageSl[k].Value = eDpi[k];
-                stageVal[k].Text = on ? eDpi[k] + " DPI" : "";
-                stageVal[k].ForeColor = used ? (k == eIndex ? T.Acc : T.Ink) : T.Mute;
+                stageVal[k].Text = on ? eDpi[k].ToString() : "";
+                stageVal[k].ForeColor = used ? T.Ink : T.Dim;
             }
-            segCount.Enabled = segRate.Enabled = on;
-            segCount.Selected = on ? eCount - 1 : -1;
+            stepCount.Enabled = segRate.Enabled = on;
+            if (on) stepCount.Value = eCount;
             segRate.Selected = on ? eRate : -1;
             btnSave.Enabled = btnUndo.Enabled = on && dirty;
             if (!on) SetStatus(lblMouseStatus, "", T.Mute);
@@ -275,8 +421,8 @@ namespace X3Control
             SetStatus(lblMouseStatus, "Saving to the mouse...", T.Mute);
             mouse.Run(y => y.WriteConfig(-1, r, c, i, d), res => Post(() =>
             {
-                if (res == null) { dirty = false; SetStatus(lblMouseStatus, "Saved in the mouse", T.Ok); mouse.Refresh(); }
-                else { SetStatus(lblMouseStatus, res, T.Acc); btnSave.Enabled = true; }
+                if (res == null) { dirty = false; SetStatus(lblMouseStatus, "Saved in the mouse", T.Good); mouse.Refresh(); }
+                else { SetStatus(lblMouseStatus, res, T.Bad); btnSave.Enabled = true; }
             }));
         }
 
@@ -285,43 +431,65 @@ namespace X3Control
         // ------------------------------------------------------------ lighting page
         void BuildLightPage()
         {
-            Panel p = NewPage(1, "Lighting", new Label2("Effects are saved inside the mouse, so they stay with no app running.", T.F(9.5f), T.Mute));
-            var card = Add(p, new Card { Title = "Effect" }, 24, 84, 548, 146);
-            Add(card, new Label2("Right-click to rename", T.F(8.5f), T.Mute), 330, 14, 200, 22).TextAlign = ContentAlignment.MiddleRight;
+            Panel p = pages[1];
+            p.Controls.AddRange(new Control[] { lblFxBig, lblFxSub, hdrFx, lblFxHint, colorRow, lblLightStatus });
+            lblFxBig.TextAlign = lblFxSub.TextAlign = ContentAlignment.MiddleCenter;
+            lblFxHint.TextAlign = ContentAlignment.MiddleRight;
             for (int i = 0; i < 8; i++)
             {
                 int n = i;
-                fxBtn[i] = Add(card, new FlatButton { Text = FxName(i) }, 18 + (i % 4) * 128, 46 + (i / 4) * 44, 120, 36);
+                fxBtn[i] = new FlatButton { Text = FxName(i), AlignLeft = true, Prefix = (i + 1).ToString("00") };
                 fxBtn[i].MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) Rename(n); else if (e.Button == MouseButtons.Left) SetEffect(n); };
+                p.Controls.Add(fxBtn[i]);
             }
-            Add(p, colorCard, 24, 240, 548, 110);
-            colorCard.Title = "Colour";
+            colorRow.Controls.Add(hdrColor);
             for (int i = 0; i < 11; i++)
             {
                 int n = i;
-                sw[i] = Add(colorCard, new Swatch { Plus = i == 10, Color = i < 10 ? Palette[i] : Color.Empty }, 18 + i * 40, 50, 32, 32);
+                sw[i] = new Swatch { Plus = i == 10, Color = i < 10 ? Palette[i] : Color.Empty };
                 sw[i].Click += delegate
                 {
                     if (n < 10) { SetColor(Palette[n]); return; }
                     using (var d = new ColorDialog { FullOpen = true, Color = mouse.Config != null ? mouse.Config.Colors[mouse.Config.Index] : Color.Red })
                         if (d.ShowDialog(this) == DialogResult.OK) SetColor(d.Color);
                 };
+                colorRow.Controls.Add(sw[i]);
             }
-            Add(p, lblLightStatus, 24, 362, 548, 40);
+        }
+
+        void LayoutLight(Panel p)
+        {
+            int x, y, w, h, L, rx, R;
+            Cols(p, out x, out y, out w, out h, out L, out rx, out R);
+            LayoutArt(arts[1], lblFxBig, lblFxSub, null, x, y, L, h);
+            Place(hdrFx, rx, y, T.S(200), T.S(36));
+            Place(lblFxHint, rx + R - T.S(260), y, T.S(260), T.S(36));
+            int gap = T.S(8), colW = (R - gap) / 2, bh = Clamp((h - T.S(300)) / 4, T.S(42), T.S(56));
+            for (int i = 0; i < 8; i++)
+                Place(fxBtn[i], rx + (i % 2) * (colW + gap), y + T.S(50) + (i / 2) * (bh + gap), colW, bh);
+            int cy = y + T.S(50) + 4 * (bh + gap) + T.S(20);
+            Place(colorRow, rx, cy, R, T.S(110));
+            Place(hdrColor, 0, T.S(16), R, T.S(30));
+            int step = Clamp((R + T.S(8)) / 11, T.S(34), T.S(48));
+            for (int i = 0; i < 11; i++) Place(sw[i], i * step - T.S(2), T.S(58), T.S(34), T.S(34));
+            Place(lblLightStatus, rx, cy + T.S(116), R, T.S(40));
         }
 
         string FxName(int i) { string n = Settings.Get("fx." + i, "").Trim(); return n.Length > 0 ? n : FxDefault[i]; }
 
         void Rename(int i)
         {
-            using (var f = new Form { Text = "Rename effect " + (i + 1), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = T.Bg, ShowInTaskbar = false, AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(T.S(320), T.S(112)) })
+            using (var f = new Form { Text = "Rename effect " + (i + 1), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = T.Bg, ShowInTaskbar = false, AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(T.S(340), T.S(120)) })
             {
                 f.HandleCreated += delegate { Native.DarkTitle(f.Handle); };
-                var tb = Add(f, new TextBox { Text = FxName(i), MaxLength = 16, BackColor = T.Card, ForeColor = T.Ink, BorderStyle = BorderStyle.FixedSingle, Font = T.F(10f) }, 16, 18, 288, 30);
-                Action save = () => { string v = tb.Text.Trim(); Settings.Set("fx." + i, v == FxDefault[i] ? "" : v); fxBtn[i].Text = FxName(i); fxBtn[i].Invalidate(); f.Close(); };
+                var tb = new TextBox { Text = FxName(i), MaxLength = 16, BackColor = T.Panel, ForeColor = T.Ink, BorderStyle = BorderStyle.FixedSingle, Font = T.F(11f) };
+                Place(tb, T.S(18), T.S(20), T.S(304), T.S(30));
+                f.Controls.Add(tb);
+                Action save = () => { string v = tb.Text.Trim(); Settings.Set("fx." + i, v == FxDefault[i] ? "" : v); fxBtn[i].Text = FxName(i); fxBtn[i].Invalidate(); RefreshLight(); f.Close(); };
                 tb.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; save(); } };
-                Add(f, new FlatButton { Text = "Save", Primary = true }, 116, 64, 90, 32).Click += delegate { save(); };
-                Add(f, new FlatButton { Text = "Cancel" }, 214, 64, 90, 32).Click += delegate { f.Close(); };
+                var ok = new FlatButton { Text = "Save", Primary = true }; Place(ok, T.S(130), T.S(70), T.S(92), T.S(34)); ok.Click += delegate { save(); };
+                var no = new FlatButton { Text = "Cancel" }; Place(no, T.S(230), T.S(70), T.S(92), T.S(34)); no.Click += delegate { f.Close(); };
+                f.Controls.Add(ok); f.Controls.Add(no);
                 f.ShowDialog(this);
             }
         }
@@ -332,7 +500,7 @@ namespace X3Control
             SetStatus(lblLightStatus, "Sending " + FxName(n) + "...", T.Mute);
             mouse.Run(y => y.SetEffect(n), res => Post(() =>
             {
-                SetStatus(lblLightStatus, res == null ? FxName(n) + " is on. Wrong name? Right-click the button to rename it." : res, res == null ? T.Ok : T.Acc);
+                SetStatus(lblLightStatus, res == null ? FxName(n) + " is on. Wrong name? Right-click it to rename." : res, res == null ? T.Good : T.Bad);
                 mouse.Refresh();
             }));
         }
@@ -344,7 +512,7 @@ namespace X3Control
             SetStatus(lblLightStatus, "Saving colour...", T.Mute);
             mouse.Run(y => y.SetStageColor(stage, c), res => Post(() =>
             {
-                SetStatus(lblLightStatus, res == null ? "Saved for DPI stage " + (stage + 1) + "." : res, res == null ? T.Ok : T.Warn);
+                SetStatus(lblLightStatus, res == null ? "Saved for DPI stage " + (stage + 1) + "." : res, res == null ? T.Good : T.Warn);
                 mouse.Refresh();
             }));
         }
@@ -353,39 +521,78 @@ namespace X3Control
         {
             MouseConfig c = mouse.Config;
             for (int i = 0; i < 8; i++) { fxBtn[i].Enabled = c != null; fxBtn[i].Selected = c != null && c.Light == i; fxBtn[i].Invalidate(); }
+            Color cur = c != null ? Color.FromArgb(c.Colors[c.Index].R, c.Colors[c.Index].G, c.Colors[c.Index].B) : Color.Empty;
             for (int i = 0; i < 11; i++)
             {
                 sw[i].Enabled = c != null;
-                sw[i].Selected = c != null && i < 10 && Palette[i].ToArgb() == Color.FromArgb(c.Colors[c.Index].R, c.Colors[c.Index].G, c.Colors[c.Index].B).ToArgb();
+                sw[i].Selected = c != null && i < 10 && Palette[i].ToArgb() == cur.ToArgb();
                 sw[i].Invalidate();
             }
-            colorCard.Title = c == null ? "Colour" : "Colour of DPI stage " + (c.Index + 1);
-            colorCard.Invalidate();
-            const string off = "Connect your mouse to change its lights.", on = "Tap an effect to send it to the mouse. The colour applies to the DPI stage you're on.";
+            hdrColor.Text = c == null ? "Colour" : "Colour of DPI stage " + (c.Index + 1);
+            const string off = "Connect your mouse to change its lights.", on = "Pick an effect to send it to the mouse. The colour applies to the DPI stage you're on.";
             if (c == null) SetStatus(lblLightStatus, off, T.Mute);
             else if (lblLightStatus.Text == off || lblLightStatus.Text == "") SetStatus(lblLightStatus, on, T.Mute);
+            lblFxBig.Text = c == null ? "--" : c.Light < 8 ? FxName(c.Light) : "Effect " + (c.Light + 1);
+            lblFxSub.Text = c == null ? "Not connected" : "Effect " + (c.Light + 1) + " · stored in the mouse";
+            RefreshArt();
+        }
+
+        void RefreshArt()
+        {
+            MouseConfig c = mouse.Config;
+            Color led = c != null ? T.Led(c.Colors[c.Index]) : T.Dim;
+            bool lit = c != null && !(c.Light < 8 && FxName(c.Light).Equals("Off", StringComparison.OrdinalIgnoreCase));
+            foreach (MouseArt a in arts) { a.Led = led; a.LedOn = lit; a.Invalidate(); }
         }
 
         // ------------------------------------------------------------ buttons page
         void BuildButtonsPage()
         {
-            Panel p = NewPage(2, "Buttons", new Label2("Remaps work while X3 Control runs in the tray. Left, right and DPI keep their jobs.", T.F(9.5f), T.Mute));
-            Add(p, new Label2("Profile", T.F(9f), T.Mute), 24, 88, 70, 34);
-            Add(p, segProfile, 94, 88, 330, 34);
+            Panel p = pages[2];
+            p.Controls.AddRange(new Control[] { lblBtnBig, lblBtnSub, hdrProfile, segProfile, lblTip });
+            lblBtnBig.TextAlign = lblBtnSub.TextAlign = ContentAlignment.MiddleCenter;
             segProfile.Picked += i => { Remap.SetProfile(i); LoadButtons(); RefreshTray(); };
-            var card = Add(p, new Card(), 24, 136, 548, 214);
             for (int b = 0; b < 3; b++)
             {
-                int n = b, y = 22 + b * 64;
-                Add(card, new Label2(Remap.Buttons[b], T.F(10f, true), T.Ink), 18, y, 170, 34);
-                actBox[b] = Add(card, new DarkCombo(), 192, y + 3, 168, 30);
+                int n = b;
+                btnRow[b] = new Row();
+                btnName[b] = new Label2(BtnNames[b], T.D(14f, 2), T.Ink);
+                btnSub[b] = new Label2(BtnSubs[b], T.F(9f), T.Mute);
+                actBox[b] = new DarkCombo();
                 actBox[b].Items.AddRange(Remap.Actions);
                 actBox[b].SelectedIndexChanged += delegate { if (!loading) SaveButton(n); };
-                keyBox[b] = Add(card, new KeyBox(), 372, y, 158, 34);
+                keyBox[b] = new KeyBox();
                 keyBox[b].Captured += delegate { SaveButton(n); };
+                btnRow[b].Controls.AddRange(new Control[] { btnName[b], btnSub[b], actBox[b], keyBox[b] });
+                foreach (Control c in new Control[] { btnRow[b], btnName[b], btnSub[b], actBox[b], keyBox[b] })
+                {
+                    c.MouseEnter += delegate { arts[2].Highlight = n; arts[2].Invalidate(); };
+                    c.MouseLeave += delegate { arts[2].Highlight = 3; arts[2].Invalidate(); };
+                }
+                p.Controls.Add(btnRow[b]);
             }
-            Add(p, new Label2("Tip: for Fortnite, binding the side buttons in Fortnite's own keybinds is the most reliable.", T.F(9f), T.Mute), 24, 362, 548, 40);
             LoadButtons();
+        }
+
+        void LayoutButtons(Panel p)
+        {
+            int x, y, w, h, L, rx, R;
+            Cols(p, out x, out y, out w, out h, out L, out rx, out R);
+            LayoutArt(arts[2], lblBtnBig, lblBtnSub, null, x, y, L, h);
+            lblBtnSub.Height = T.S(44);
+            Place(hdrProfile, rx, y, T.S(200), T.S(36));
+            Place(segProfile, rx, y + T.S(46), R, T.S(40));
+            int rowH = Clamp((h - T.S(200)) / 3, T.S(92), T.S(120)), ry = y + T.S(110);
+            int half = R / 2;
+            for (int b = 0; b < 3; b++)
+            {
+                Place(btnRow[b], rx, ry + b * rowH, R, rowH);
+                Place(btnName[b], 0, T.S(18), half - T.S(10), T.S(28));
+                Place(btnSub[b], 0, T.S(46), half - T.S(10), T.S(22));
+                Place(actBox[b], half, T.S(18), R - half, T.S(30));
+                Place(keyBox[b], half, T.S(56), R - half, T.S(34));
+            }
+            Place(lblTip, rx, ry + 3 * rowH + T.S(8), R, T.S(40));
         }
 
         void LoadButtons()
@@ -395,11 +602,12 @@ namespace X3Control
             for (int b = 0; b < 3; b++)
             {
                 Mapping m = Remap.Get(b);
-                actBox[b].SelectedItem = Remap.Actions.First(a => a.Id == m.Action || (a.Id == "default" && !Remap.Actions.Any(x => x.Id == m.Action)));
+                actBox[b].SelectedItem = Remap.Actions.FirstOrDefault(a => a.Id == m.Action) ?? Remap.Actions[0];
                 keyBox[b].Value = m.Key;
                 keyBox[b].Visible = m.Action == "key";
                 keyBox[b].Invalidate();
             }
+            lblBtnBig.Text = Remap.ProfileNames[Remap.Active] + " profile";
             loading = false;
         }
 
@@ -415,30 +623,43 @@ namespace X3Control
         // ------------------------------------------------------------ settings page
         void BuildSettingsPage()
         {
-            Panel p = NewPage(3, "Settings", null);
-            var app = Add(p, new Card { Title = "App" }, 24, 66, 548, 198);
-            tLowBatt.Checked = Settings.Get("lowBatteryWarn", true);
-            tLowBatt.Toggled += delegate { Settings.Set("lowBatteryWarn", tLowBatt.Checked); CheckLowBattery(); };
-            Add(app, tStartup, 18, 42, 512, 48);
-            Add(app, tTray, 18, 92, 512, 48);
-            Add(app, tLowBatt, 18, 142, 512, 48);
+            Panel p = pages[3];
+            p.Controls.AddRange(new Control[] { hdrGeneral, hdrUpdates, hdrAbout });
+            for (int i = 0; i < 6; i++) { setRow[i] = new Row(); p.Controls.Add(setRow[i]); }
+            setRow[0].Controls.Add(tStartup); setRow[1].Controls.Add(tTray); setRow[2].Controls.Add(tLowBatt);
+            setRow[3].Controls.Add(tAuto);
+            setRow[4].Controls.AddRange(new Control[] { lblUpdStatus, btnNotes, btnCheck });
+            setRow[5].Controls.AddRange(new Control[] { lblAbout, btnLog });
+
             tStartup.Checked = Startup.Enabled;
             tStartup.Toggled += delegate { Startup.Enabled = tStartup.Checked; };
             tTray.Checked = Settings.Get("closeToTray", true);
             tTray.Toggled += delegate { Settings.Set("closeToTray", tTray.Checked); };
-
-            var upd = Add(p, new Card { Title = "Updates" }, 24, 274, 548, 146);
-            Add(upd, tAuto, 18, 42, 512, 48);
+            tLowBatt.Checked = Settings.Get("lowBatteryWarn", true);
+            tLowBatt.Toggled += delegate { Settings.Set("lowBatteryWarn", tLowBatt.Checked); CheckLowBattery(); };
             tAuto.Checked = Settings.Get("autoUpdate", true);
             tAuto.Toggled += delegate { Settings.Set("autoUpdate", tAuto.Checked); };
-            Add(upd, lblUpdStatus, 18, 98, 280, 34);
             SetStatus(lblUpdStatus, "You're on version " + Updater.CurrentText + ".", T.Mute);
-            Add(upd, new FlatButton { Text = "Release notes" }, 300, 98, 110, 32).Click += delegate { Open("https://github.com/" + Updater.Repo + "/releases"); };
-            Add(upd, new FlatButton { Text = "Check now" }, 420, 98, 110, 32).Click += delegate { CheckUpdate(true); };
+            btnNotes.Click += delegate { Open("https://github.com/" + Updater.Repo + "/releases"); };
+            btnCheck.Click += delegate { CheckUpdate(true); };
+            btnLog.Click += delegate { Open(Path.GetDirectoryName(Log.FilePath)); };
+        }
 
-            var about = Add(p, new Card { Title = "About" }, 24, 430, 548, 100);
-            Add(about, lblAbout, 18, 38, 340, 50);
-            Add(about, new FlatButton { Text = "Open log folder" }, 390, 46, 140, 32).Click += delegate { Open(Path.GetDirectoryName(Log.FilePath)); };
+        void LayoutSettings(Panel p)
+        {
+            int pad = T.S(36), w = Math.Min(p.Width - 2 * pad, T.S(780)), x = (p.Width - w) / 2, y = T.S(22);
+            int rh = Clamp((p.Height - T.S(170)) / 6, T.S(56), T.S(66)), hh = T.S(40);
+            Action<Label2> head = l => { Place(l, x, y, w, hh); y += hh; };
+            Action<int> row = i => { Place(setRow[i], x, y, w, rh); y += rh; };
+            head(hdrGeneral); row(0); row(1); row(2);
+            y += T.S(10); head(hdrUpdates); row(3); row(4);
+            y += T.S(10); head(hdrAbout); row(5);
+            foreach (Toggle t in new[] { tStartup, tTray, tLowBatt, tAuto }) Place(t, 0, 0, w, rh);
+            Place(lblUpdStatus, 0, 0, w - T.S(250), rh);
+            Place(btnNotes, w - T.S(240), (rh - T.S(34)) / 2, T.S(116), T.S(34));
+            Place(btnCheck, w - T.S(116), (rh - T.S(34)) / 2, T.S(116), T.S(34));
+            Place(lblAbout, 0, 0, w - T.S(170), rh);
+            Place(btnLog, w - T.S(148), (rh - T.S(34)) / 2, T.S(148), T.S(34));
         }
 
         static void Open(string target) { try { Process.Start(target); } catch { } }
@@ -459,36 +680,33 @@ namespace X3Control
                     if (r.Error != null) { if (manual) SetStatus(lblUpdStatus, r.Error, T.Warn); else updTimer.Interval = 30 * 60 * 1000; return; }
                     if (r.Downloaded)
                     {
-                        SetStatus(lblUpdStatus, "Version " + r.Latest.ToString(3) + " is ready.", T.Ok);
+                        SetStatus(lblUpdStatus, "Version " + r.Latest.ToString(3) + " is ready.", T.Good);
                         if (!Visible && !manual) { ApplyUpdate(true); return; }
-                        lblUpd.Text = "Update " + r.Latest.ToString(3) + " ready";
-                        btnUpd.Text = "Restart now";
-                        updBox.Visible = true;
+                        ShowUpdateButton("Restart to update");
                     }
                     else if (r.Latest != null && r.Latest > Updater.Current)
                     {
                         SetStatus(lblUpdStatus, "Version " + r.Latest.ToString(3) + " is available.", T.Ink);
-                        lblUpd.Text = "Update " + r.Latest.ToString(3) + " available";
-                        btnUpd.Text = "Install";
-                        updBox.Visible = true;
+                        ShowUpdateButton("Install " + r.Latest.ToString(3));
                     }
-                    else SetStatus(lblUpdStatus, "You're up to date (" + Updater.CurrentText + ").", manual ? T.Ok : T.Mute);
+                    else SetStatus(lblUpdStatus, "You're up to date (" + Updater.CurrentText + ").", manual ? T.Good : T.Mute);
                 });
             });
         }
 
+        void ShowUpdateButton(string text) { btnUpd.Text = text; btnUpd.Visible = true; btnUpd.Enabled = true; LayoutTop(); }
+
         void InstallUpdate()
         {
             if (Updater.Ready != null) { ApplyUpdate(false); return; }
-            btnUpd.Enabled = false; lblUpd.Text = "Downloading...";
+            btnUpd.Enabled = false; btnUpd.Text = "Downloading...";
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 Updater.Result r = Updater.Check(true);
                 Post(() =>
                 {
-                    btnUpd.Enabled = true;
                     if (r.Downloaded) ApplyUpdate(false);
-                    else { lblUpd.Text = r.Error ?? "Couldn't download"; SetStatus(lblUpdStatus, r.Error ?? "", T.Warn); }
+                    else { ShowUpdateButton("Try update again"); SetStatus(lblUpdStatus, r.Error ?? "Couldn't download the update.", T.Warn); }
                 });
             });
         }
@@ -497,13 +715,13 @@ namespace X3Control
         {
             Remap.StopHook();
             if (Updater.Apply(hidden)) { reallyExit = true; BeginInvoke(new Action(Close)); }
-            else { lblUpd.Text = "Update failed - see log"; Remap.Load(); }
+            else { ShowUpdateButton("Update failed"); Remap.Load(); }
         }
 
         // ------------------------------------------------------------ status
         void OnConnection()
         {
-            if (!mouse.Connected) { dirty = false; battery = -1; charging = false; }
+            if (!mouse.Connected) dirty = false;
             LoadEditor(mouse.Config);
             RefreshLight();
             UpdateStatus();
@@ -516,6 +734,21 @@ namespace X3Control
             UpdateStatus();
         }
 
+        void CheckLowBattery()
+        {
+            if (battery < 0) return;
+            if (charging || battery > 25) { warnedLow = warnedCritical = false; return; }
+            if (!tLowBatt.Checked) return;
+            if (battery <= 5 && !warnedCritical) { warnedCritical = warnedLow = true; Warn("Mouse battery at " + battery + "%", "Plug in the cable now - the X3 is about to turn off."); }
+            else if (battery <= 15 && !warnedLow) { warnedLow = true; Warn("Mouse battery low: " + battery + "%", "Plug in the cable soon to charge your X3."); }
+        }
+
+        void Warn(string title, string text)
+        {
+            Log.W("Low battery warning: " + battery + "%");
+            tray.ShowBalloonTip(6000, title, text, ToolTipIcon.Warning);
+        }
+
         void UpdateStatus()
         {
             // Always take the latest values from the mouse thread: events that fire before the
@@ -523,27 +756,32 @@ namespace X3Control
             battery = mouse.Connected ? mouse.BatteryPercent : -1;
             charging = battery >= 0 && mouse.Charging;
             MouseConfig c = mouse.Config;
-            dot.Invalidate();
-            if (mouse.Connected)
+
+            status.On = mouse.Connected;
+            status.Text = mouse.Connected ? "X3 · " + (mouse.Cable ? "cable" : "2.4G receiver") : (mouse.Note ?? "Not connected");
+            status.Invalidate();
+
+            battTop.Percent = batt.Percent = battery;
+            battTop.Charging = batt.Charging = charging;
+            bool showTop = mouse.Connected;
+            if (battTop.Visible != showTop) { battTop.Visible = showTop; LayoutTop(); }
+            batt.Visible = mouse.Connected;
+            batt.Sub = battery < 0 ? "Reading battery..." : charging ? (battery >= 100 ? "Fully charged" : "Charging") :
+                mouse.Cable ? "On cable" : battery <= 15 ? "Low - charge soon" : "Battery";
+            battTop.Invalidate(); batt.Invalidate();
+
+            if (mouse.Connected && c != null)
             {
-                lblConn.Text = "X3 connected";
-                lblConn2.Text = (mouse.Cable ? "Cable" : "2.4G receiver") + (c != null ? "\n" + c.CurrentDpi + " DPI · " + c.RateHz + " Hz" : "");
-                lblMouseSub.Text = c != null ? "Stage " + (c.Index + 1) + " of " + c.Count + " · " + c.CurrentDpi + " DPI · " + c.RateHz + " Hz" : "Reading settings...";
+                lblDpiBig.Text = c.CurrentDpi.ToString();
+                lblDpiSub.Text = "DPI  ·  stage " + (c.Index + 1) + " of " + c.Count + "  ·  " + c.RateHz + " Hz";
             }
             else
             {
-                lblConn.Text = "Not connected";
-                lblConn2.Text = mouse.Note ?? "";
-                lblMouseSub.Text = "Plug in the cable or receiver. If it's wireless, move the mouse to wake it.";
+                lblDpiBig.Text = "--";
+                lblDpiSub.Text = mouse.Connected ? "Reading settings..." : "Plug in the cable or receiver, or move the mouse to wake it.";
             }
-            batt.Percent = battSide.Percent = mouse.Connected ? battery : -1;
-            batt.Charging = battSide.Charging = mouse.Connected && battery >= 0 && charging;
-            string state = !mouse.Connected ? "Not connected" : battery < 0 ? "Reading battery..." :
-                charging ? (battery >= 100 ? "Fully charged" : "Charging") : mouse.Cable ? "On cable" : battery <= 15 ? "Low - charge soon" : "On battery";
-            batt.Sub = battSide.Sub = state;
-            battSide.Visible = mouse.Connected;
-            batt.Invalidate(); battSide.Invalidate();
-            lblAbout.Text = "X3 Control " + Updater.CurrentText + "\n" + (mouse.Connected && mouse.Firmware.Length > 0 ? "Mouse firmware: " + mouse.Firmware : "T-WOLF X3 · YJX chip");
+            lblAbout.Text = "X3 Control " + Updater.CurrentText + (mouse.Connected && mouse.Firmware.Length > 0 ? "   ·   firmware " + mouse.Firmware : "");
+            RefreshArt();
             RefreshTray();
         }
 
@@ -590,7 +828,8 @@ namespace X3Control
             }
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, delegate { reallyExit = true; Close(); });
-            string tip = "X3 Control" + (mouse.Connected && c != null ? " - " + c.CurrentDpi + " DPI" : "") + (mouse.Connected && battery >= 0 ? " - battery " + battery + "%" + (charging ? " charging" : "") : "");
+            string tip = "X3 Control" + (mouse.Connected && c != null ? " - " + c.CurrentDpi + " DPI" : "") +
+                (mouse.Connected && battery >= 0 ? " - battery " + battery + "%" + (charging ? " charging" : "") : "");
             tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
         }
 
@@ -598,7 +837,7 @@ namespace X3Control
         {
             startHidden = false;
             Show();
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            if (WindowState == FormWindowState.Minimized) WindowState = full ? FormWindowState.Normal : Settings.Get("win.max", false) ? FormWindowState.Maximized : FormWindowState.Normal;
             Activate();
         }
 
@@ -607,6 +846,7 @@ namespace X3Control
             if (!reallyExit && e.CloseReason == CloseReason.UserClosing && tTray.Checked)
             {
                 e.Cancel = true;
+                if (full) ToggleFull();
                 Hide();
                 if (Updater.Ready != null) { ApplyUpdate(true); return; }
                 if (!Settings.Get("trayHint", false))
@@ -616,6 +856,7 @@ namespace X3Control
                 }
                 return;
             }
+            Settings.Save();
             Remap.StopHook();
             tray.Visible = false;
             mouse.Dispose();
